@@ -1,0 +1,496 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex,nofollow">
+<title>메르 법칙 대시보드</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&family=IBM+Plex+Sans+KR:wght@400;500;700&display=swap">
+<style>
+/* Same look as the theme heatmap next door: Plex type, grey ground, white panels, Korean red-up / blue-down.
+   One column of three bands (VKOSPI, foreign flows, retail money), each opening with its rule in one line. */
+:root {
+  --bg: #eef0f4; --panel: #ffffff; --line: #d5d9e2; --fg: #1b1f29; --muted: #5f6677;
+  --accent: #b7791f; --up: #d1343c; --down: #2f66c9; --ok: #1f7a4d;
+  --band50: rgba(209, 52, 60, 0.08); --band30: rgba(183, 121, 31, 0.10); --grid: #e3e6ed;
+  --font-body: "IBM Plex Sans KR", "Apple SD Gothic Neo", "Malgun Gothic", system-ui, sans-serif;
+  --font-num: "IBM Plex Mono", ui-monospace, "SFMono-Regular", Menlo, monospace;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #12151c; --panel: #1a1e27; --line: #2c3240; --fg: #e6e8ee; --muted: #9aa1b2;
+    --accent: #e0a64a; --up: #ef5b61; --down: #5b8ef0; --ok: #4cc38a;
+    --band50: rgba(239, 91, 97, 0.10); --band30: rgba(224, 166, 74, 0.10); --grid: #262b37; color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #12151c; --panel: #1a1e27; --line: #2c3240; --fg: #e6e8ee; --muted: #9aa1b2;
+  --accent: #e0a64a; --up: #ef5b61; --down: #5b8ef0; --ok: #4cc38a;
+  --band50: rgba(239, 91, 97, 0.10); --band30: rgba(224, 166, 74, 0.10); --grid: #262b37; color-scheme: dark;
+}
+* { box-sizing: border-box; min-width: 0; }
+html, body { margin: 0; }
+body { background: var(--bg); color: var(--fg); font: 15px/1.6 var(--font-body); overflow-x: clip;
+  padding: max(14px, env(safe-area-inset-top, 0px)) max(16px, env(safe-area-inset-right, 0px)) 40px max(16px, env(safe-area-inset-left, 0px)); }
+.wrap { max-width: 1120px; margin: 0 auto; display: grid; gap: 16px; }
+.top { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 14px; }
+h1 { font-size: 22px; margin: 0; font-weight: 700; letter-spacing: -0.01em; }
+.top small { color: var(--muted); font: 12px var(--font-num); }
+.top .links { margin-left: auto; display: flex; gap: 12px; font-size: 13px; }
+a { color: inherit; }
+.top a, .linkbtn { color: var(--muted); text-decoration: none; border-bottom: 1px solid var(--line); }
+.linkbtn { background: none; border: 0; border-bottom: 1px solid var(--line); font: inherit; font-size: 13px; cursor: pointer; padding: 0; }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 18px; }
+h2 { font-size: 18px; margin: 0 0 2px; }
+h3 { font-size: 14px; margin: 0 0 6px; }
+.rule { color: var(--muted); font-size: 13px; margin: 0 0 14px; line-height: 1.55; }
+.lede { font-size: 17px; line-height: 1.6; margin: 0; }
+.lede b { font-family: var(--font-num); font-weight: 600; }
+.kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(9.5em, 1fr)); gap: 10px; margin-bottom: 14px; }
+.kpi { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; }
+.kpi .l { font-size: 12px; color: var(--muted); }
+.kpi .v { font: 600 24px/1.25 var(--font-num); white-space: nowrap; }
+.kpi .n { font-size: 12px; color: var(--muted); }
+.pill { display: inline-block; border-radius: 999px; padding: 1px 9px; font-size: 12px; font-weight: 500; white-space: nowrap; }
+.p-bad { background: color-mix(in srgb, var(--up) 15%, transparent); color: var(--up); }
+.p-warn { background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--accent); }
+.p-ok { background: color-mix(in srgb, var(--ok) 15%, transparent); color: var(--ok); }
+.grid2 { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 16px; }
+@media (max-width: 820px) { .grid2 { grid-template-columns: minmax(0, 1fr); } }
+.fig { position: relative; height: 240px; }
+.fig.short { height: 150px; }
+.fig.mini { height: 90px; }
+.fig svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.fig text { font: 11px var(--font-num); fill: var(--muted); paint-order: stroke; stroke: var(--panel); stroke-width: 3px; }
+.tip { position: absolute; pointer-events: none; background: var(--panel); border: 1px solid var(--line); border-radius: 6px;
+  padding: 5px 8px; font: 12px var(--font-num); white-space: nowrap; box-shadow: 0 4px 14px rgba(0,0,0,.12); z-index: 2; }
+.calc { display: grid; gap: 8px; }
+.calc label { font-size: 13px; color: var(--muted); }
+.calc input { font: 16px var(--font-num); padding: 7px 10px; border: 1px solid var(--line); border-radius: 7px; background: var(--bg); color: var(--fg); width: 100%; }
+.calc .out { font: 600 20px var(--font-num); }
+.calc .rows { font: 13px var(--font-num); color: var(--muted); }
+.scroll { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font-size: 13px; }
+th, td { padding: 6px 8px; border-bottom: 1px solid var(--line); text-align: right; white-space: nowrap; }
+th:first-child, td:first-child { text-align: left; }
+th { color: var(--muted); font-weight: 500; font-size: 12px; }
+td { font-family: var(--font-num); }
+.up { color: var(--up); } .down { color: var(--down); }
+.corr { display: grid; grid-template-columns: repeat(auto-fit, minmax(14em, 1fr)); gap: 10px; margin: 4px 0 14px; }
+.corr .v { font: 600 28px var(--font-num); }
+.stocks { display: grid; grid-template-columns: repeat(auto-fit, minmax(17em, 1fr)); gap: 12px; margin-top: 14px; }
+.retail { display: grid; grid-template-columns: repeat(auto-fit, minmax(16em, 1fr)); gap: 12px; }
+.note { font-size: 12px; color: var(--muted); margin: 8px 0 0; line-height: 1.5; }
+.lock { max-width: 460px; margin: 40px auto; }
+.lock form { display: grid; gap: 10px; margin-top: 12px; }
+.lock input[type=password] { font: 16px var(--font-num); padding: 9px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--fg); }
+.lock .row { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; font-size: 13px; color: var(--muted); }
+.btn { font: inherit; font-size: 14px; border: 0; background: var(--fg); color: var(--panel); border-radius: 8px; padding: 9px 16px; cursor: pointer; }
+.btn[disabled] { opacity: .6; cursor: progress; }
+.msg { font-size: 13px; color: var(--up); min-height: 1.4em; margin: 6px 0 0; }
+.rules ol { margin: 0; padding-left: 1.2em; display: grid; gap: 6px; font-size: 14px; }
+.status { font-size: 12px; color: var(--muted); }
+footer { font-size: 12px; color: var(--muted); line-height: 1.6; }
+footer p { margin: 0 0 6px; }
+@media (max-width: 600px) { .kpi .v { font-size: 21px; } h1 { font-size: 20px; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <h1>메르 법칙 대시보드</h1>
+    <small id="asof">불러오는 중</small>
+    <nav class="links"><a href="../">테마 히트맵</a><button type="button" class="linkbtn" id="lockBtn" hidden>잠그기</button></nav>
+  </header>
+
+  <section class="card lock" id="lock">
+    <h2>비밀번호를 입력해 주세요</h2>
+    <p class="rule">이 페이지의 숫자는 암호화되어 있어요. GitHub 저장소 Secret <code>MER_PASSWORD</code>에 등록한 비밀번호로 열려요.</p>
+    <form id="lockForm" autocomplete="on">
+      <input type="text" name="username" value="mer-dashboard" autocomplete="username" hidden>
+      <input type="password" id="pw" autocomplete="current-password" placeholder="비밀번호" required>
+      <div class="row"><label><input type="checkbox" id="remember"> 이 기기에서 기억</label><button class="btn" id="openBtn">열기</button></div>
+    </form>
+    <p class="msg" id="lockMsg"></p>
+    <p class="status" id="lockStatus"></p>
+  </section>
+
+  <main class="wrap" id="app" hidden>
+    <p class="lede card" id="lede"></p>
+
+    <section class="card" id="vk">
+      <h2>VKOSPI와 외국인 투자한도</h2>
+      <p class="rule">투자한도 = 손실한도 ÷ 변동성. VKOSPI 약 20이면 평상시, 30을 넘으면 변동성이 큰 장, 50을 넘으면 금융위기·코로나급이에요. 하루 예상 폭은 VKOSPI ÷ 16, 외국인 한도는 VKOSPI가 30대로 내려와야 다시 열려요.</p>
+      <div class="kpis" id="vkKpis"></div>
+      <div class="grid2">
+        <div>
+          <h3 id="vkChartTitle">VKOSPI 일별 종가</h3>
+          <div class="fig" id="vkChart" role="img" aria-label="VKOSPI 일별 종가와 20·30·50 기준선"></div>
+          <p class="note" id="vkNote"></p>
+        </div>
+        <div class="calc">
+          <h3>내 손실한도로 계산하기</h3>
+          <label for="loss">1년 동안 감당할 수 있는 손실 (원)</label>
+          <input id="loss" inputmode="numeric" value="1,000,000">
+          <div class="out" id="calcOut">—</div>
+          <div class="rows" id="calcRows"></div>
+          <p class="note">VKOSPI는 코스피200 지수가 1년 동안 ±VKOSPI% 안에서 움직일 확률이 약 3분의 2라는 뜻이에요. 개별 종목은 지수보다 더 크게 움직일 수 있어요.</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="card" id="flow">
+      <h2>외국인 수급과 코스피</h2>
+      <p class="rule">외국인이 사면 코스피가 오르고, 팔면 내린다. 메르 글에서는 10월 이후 상관계수가 0.97이었고, 외국인 매도는 삼성전자·SK하이닉스에 몰려 있었어요. 아래 상관계수는 최근 60거래일로 다시 계산한 값이에요.</p>
+      <div class="kpis" id="flowKpis"></div>
+      <div class="corr" id="corr"></div>
+      <div class="grid2">
+        <div>
+          <h3>코스피 지수</h3>
+          <div class="fig short" id="kospiChart" role="img" aria-label="최근 60거래일 코스피 지수"></div>
+          <h3 style="margin-top:10px">외국인 누적 순매수 (억원)</h3>
+          <div class="fig short" id="cumChart" role="img" aria-label="최근 60거래일 외국인 누적 순매수"></div>
+        </div>
+        <div>
+          <h3>외국인 일별 순매수 (억원)</h3>
+          <div class="fig" id="flowBars" role="img" aria-label="최근 60거래일 외국인 일별 순매수 막대"></div>
+          <div class="scroll" style="margin-top:10px"><table id="flowTable"></table></div>
+        </div>
+      </div>
+      <div class="stocks" id="stocks"></div>
+      <p class="note">순매수는 네이버 증권 기준이에요(넥스트레이드 포함 여부 등 집계 차이로 거래소·뉴스 수치와 조금 다를 수 있어요). 종목 순매수 금액은 순매수 주식 수 × 그날 종가로 어림한 값이에요.</p>
+    </section>
+
+    <section class="card" id="retailSec">
+      <h2>개인자금 3대 지표</h2>
+      <p class="rule">국장은 개인자금과 외국인의 싸움이에요. 개인자금은 고객예탁금·신용잔고·주식형펀드로 보고, 개인자금이 부족하면 호재에는 둔감하고 악재에는 민감해져요.</p>
+      <div class="retail" id="retail"></div>
+      <div class="kpis" id="retailFlow" style="margin-top:14px"></div>
+      <p class="note">네이버 증권 증시자금동향 기준이며 하루 이틀 늦게 올라와요. 신용잔고는 금융투자협회 신용거래융자 합계와 1~2% 차이가 날 수 있어요.</p>
+    </section>
+
+    <section class="card rules">
+      <h2>메르 법칙 요약</h2>
+      <ol>
+        <li>외국인 수급이 코스피를 좌우해요. 외국인 매도는 삼성전자·SK하이닉스에 집중돼요.</li>
+        <li>외국인 투자한도 = 손실한도 ÷ 변동성. 변동성이 오르면 한도가 기계적으로 줄어 매도가 나와요.</li>
+        <li>VKOSPI 약 20 평상시, 30 이상 고변동, 50 이상 금융위기·코로나급. 하루 예상 폭 ≈ VKOSPI ÷ 16.</li>
+        <li>VKOSPI가 30대로 내려와야 외국인 한도가 다시 열려요.</li>
+        <li>변동성과 외국인 매도는 서로 원인이자 결과예요. 근본 원인은 반도체 사이클에 대한 의심이에요.</li>
+        <li>국장은 개인자금과 외국인의 싸움이고, 개인자금 3대 지표는 고객예탁금·신용잔고·주식형펀드예요. 개인자금이 부족하면 호재에 둔감하고 악재에 민감해요.</li>
+      </ol>
+    </section>
+
+    <footer>
+      <p id="srcLine"></p>
+      <p>자동 수집: 평일 장 마감 뒤(16:50쯤)와 다음 날 아침(08:20쯤). GitHub 예약 실행은 늦어질 수 있어요. 투자 권유가 아니라 메르 글의 법칙에 공개 자료를 대입해 본 개인용 페이지예요.</p>
+    </footer>
+  </main>
+</div>
+
+<script>
+{
+const $ = (id) => document.getElementById(id);
+const DATA_URL = '../data/mer.enc.json';
+const STORE_KEY = 'mer:pw';
+let ENV = null, D = null;
+
+// ---------- formatting
+const nf = new Intl.NumberFormat('ko-KR');
+const sign = (v) => (v > 0 ? '+' : '');
+const eok = (v, withSign) => {
+  if (v == null || !isFinite(v)) return '—';
+  const s = withSign ? sign(v) : '';
+  return Math.abs(v) >= 10000 ? `${s}${(v / 10000).toFixed(1)}조` : `${s}${nf.format(Math.round(v))}억`;
+};
+const pct = (x, d = 1) => (x == null || !isFinite(x) ? '—' : `${sign(x)}${(x * 100).toFixed(d)}%`);
+const md = (s) => { const [, m, d] = s.split('-'); return `${+m}/${+d}`; };
+const ymd = (s) => { const [y, m, d] = s.split('-'); return `${y}.${m}.${d}`; };
+const cls = (v) => (v > 0 ? 'up' : v < 0 ? 'down' : '');
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+// ---------- crypto (PBKDF2-SHA256 → AES-GCM, same as scripts/update_mer.py)
+const b64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+async function decryptEnv(env, password) {
+  const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(password), 'PBKDF2', false, ['deriveKey']);
+  const key = await crypto.subtle.deriveKey({ name: 'PBKDF2', salt: b64(env.kdf.salt), iterations: env.kdf.iter, hash: 'SHA-256' },
+    base, { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
+  const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b64(env.iv) }, key, b64(env.ct));
+  return JSON.parse(new TextDecoder().decode(plain));
+}
+const store = {
+  get() { try { return localStorage.getItem(STORE_KEY); } catch (e) { return null; } },
+  set(v) { try { localStorage.setItem(STORE_KEY, v); } catch (e) {} },
+  del() { try { localStorage.removeItem(STORE_KEY); } catch (e) {} },
+};
+
+// ---------- small SVG chart kit
+function chart(el, draw) {
+  const run = () => { const W = el.clientWidth, H = el.clientHeight; if (W < 10) return; el.innerHTML = ''; draw(W, H); };
+  new ResizeObserver(run).observe(el);
+  run();
+}
+function svgEl(el, W, H, label) {
+  const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  s.setAttribute('viewBox', `0 0 ${W} ${H}`);
+  if (label) s.setAttribute('aria-label', label);
+  el.appendChild(s);
+  return s;
+}
+function add(parent, tag, attrs, text) {
+  const n = document.createElementNS('http://www.w3.org/2000/svg', tag);
+  for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v);
+  if (text != null) n.textContent = text;
+  parent.appendChild(n);
+  return n;
+}
+function tipper(el) {
+  const t = document.createElement('div'); t.className = 'tip'; t.hidden = true; el.appendChild(t);
+  return {
+    show(x, y, text) {
+      t.textContent = text; t.hidden = false;
+      const w = t.offsetWidth; t.style.left = Math.max(0, Math.min(x + 10, el.clientWidth - w)) + 'px'; t.style.top = Math.max(0, y - 34) + 'px';
+    },
+    hide() { t.hidden = true; },
+  };
+}
+function niceTicks(lo, hi, n) {
+  const step0 = (hi - lo) / Math.max(1, n), mag = Math.pow(10, Math.floor(Math.log10(step0 || 1)));
+  const step = [1, 2, 2.5, 5, 10].map((m) => m * mag).find((s) => s >= step0) || step0;
+  const out = []; for (let v = Math.ceil(lo / step) * step; v <= hi + 1e-9; v += step) out.push(+v.toFixed(6));
+  return out;
+}
+// rows: [{d, v}], opts: {refs, bands, color, fmt, yMin, yMax, label}
+function lineChart(el, rows, o = {}) {
+  chart(el, (W, H) => {
+    if (!rows.length) { el.textContent = '자료가 아직 없어요.'; return; }
+    const m = { t: 10, r: 38, b: 20, l: 8 };
+    const vals = rows.map((r) => r.v).concat(o.refs || []);
+    let lo = o.yMin ?? Math.min(...vals), hi = o.yMax ?? Math.max(...vals);
+    const pad = (hi - lo) * 0.08 || 1; lo -= pad; hi += pad;
+    const x = (i) => m.l + (rows.length === 1 ? (W - m.l - m.r) / 2 : (i / (rows.length - 1)) * (W - m.l - m.r));
+    const y = (v) => m.t + (1 - (v - lo) / (hi - lo)) * (H - m.t - m.b);
+    const s = svgEl(el, W, H, o.label);
+    for (const [a, b, fill] of o.bands || []) {
+      const ya = y(Math.min(Math.max(a, lo), hi)), yb = y(Math.min(Math.max(b, lo), hi));
+      if (ya > yb) add(s, 'rect', { x: m.l, y: yb, width: W - m.l - m.r, height: ya - yb, fill });
+    }
+    const ticks = o.refs && o.refs.length ? o.refs : niceTicks(lo, hi, 4);
+    for (const t of ticks) {
+      if (t < lo || t > hi) continue;
+      add(s, 'line', { x1: m.l, x2: W - m.r, y1: y(t), y2: y(t), stroke: 'var(--grid)', 'stroke-dasharray': o.refs ? '4 3' : '' });
+      add(s, 'text', { x: W - m.r + 4, y: y(t) + 4 }, (o.fmtTick || ((v) => nf.format(v)))(t));
+    }
+    const every = Math.max(1, Math.ceil(rows.length / (W < 480 ? 4 : 7)));
+    rows.forEach((r, i) => { const lastI = rows.length - 1; if ((i % every === 0 && lastI - i >= every * 0.6) || i === lastI) add(s, 'text', { x: x(i), y: H - 4, 'text-anchor': i === lastI ? 'end' : 'middle' }, md(r.d)); });
+    const path = rows.map((r, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)},${y(r.v).toFixed(1)}`).join('');
+    add(s, 'path', { d: path, fill: 'none', stroke: o.color || 'var(--fg)', 'stroke-width': 2, 'stroke-linejoin': 'round' });
+    const last = rows[rows.length - 1];
+    add(s, 'circle', { cx: x(rows.length - 1), cy: y(last.v), r: 3.5, fill: o.color || 'var(--fg)' });
+    if (o.mark) { const i = rows.findIndex((r) => r.d === o.mark.d); if (i >= 0) { add(s, 'circle', { cx: x(i), cy: y(rows[i].v), r: 4, fill: 'none', stroke: 'var(--accent)', 'stroke-width': 2 }); add(s, 'text', { x: x(i), y: y(rows[i].v) - 8, 'text-anchor': i > rows.length * 0.8 ? 'end' : 'middle' }, o.mark.label); } }
+    const tip = tipper(el), dot = add(s, 'circle', { r: 4, fill: o.color || 'var(--fg)', opacity: 0 });
+    s.addEventListener('pointermove', (e) => {
+      const bx = s.getBoundingClientRect(); const px = e.clientX - bx.left;
+      const i = Math.max(0, Math.min(rows.length - 1, Math.round(((px - m.l) / (W - m.l - m.r)) * (rows.length - 1))));
+      dot.setAttribute('cx', x(i)); dot.setAttribute('cy', y(rows[i].v)); dot.setAttribute('opacity', 1);
+      tip.show(x(i), y(rows[i].v), `${ymd(rows[i].d)}  ${(o.fmt || ((v) => nf.format(v)))(rows[i].v)}`);
+    });
+    s.addEventListener('pointerleave', () => { tip.hide(); dot.setAttribute('opacity', 0); });
+  });
+}
+function barChart(el, rows, o = {}) {
+  chart(el, (W, H) => {
+    if (!rows.length) { el.textContent = '자료가 아직 없어요.'; return; }
+    const m = { t: 10, r: 44, b: 20, l: 4 };
+    const mx = Math.max(...rows.map((r) => Math.abs(r.v)), 1);
+    const y = (v) => m.t + (1 - (v + mx) / (2 * mx)) * (H - m.t - m.b);
+    const bw = (W - m.l - m.r) / rows.length;
+    const s = svgEl(el, W, H, o.label);
+    for (const t of niceTicks(-mx, mx, 4)) {
+      add(s, 'line', { x1: m.l, x2: W - m.r, y1: y(t), y2: y(t), stroke: t === 0 ? 'var(--muted)' : 'var(--grid)' });
+      add(s, 'text', { x: W - m.r + 4, y: y(t) + 4 }, eok(t, true));
+    }
+    rows.forEach((r, i) => {
+      const y0 = y(0), y1 = y(r.v);
+      add(s, 'rect', { x: m.l + i * bw + bw * 0.15, width: Math.max(1, bw * 0.7), y: Math.min(y0, y1), height: Math.max(1, Math.abs(y1 - y0)),
+        fill: r.v >= 0 ? 'var(--up)' : 'var(--down)', rx: 1 });
+    });
+    const every = Math.max(1, Math.ceil(rows.length / (W < 480 ? 4 : 7)));
+    rows.forEach((r, i) => { const lastI = rows.length - 1; if ((i % every === 0 && lastI - i >= every * 0.6) || i === lastI) add(s, 'text', { x: m.l + i * bw + bw / 2, y: H - 4, 'text-anchor': i === lastI ? 'end' : 'middle' }, md(r.d)); });
+    const tip = tipper(el);
+    s.addEventListener('pointermove', (e) => {
+      const bx = s.getBoundingClientRect(); const i = Math.max(0, Math.min(rows.length - 1, Math.floor((e.clientX - bx.left - m.l) / bw)));
+      tip.show(m.l + i * bw, y(Math.max(0, rows[i].v)), `${ymd(rows[i].d)}  ${eok(rows[i].v, true)}`);
+    });
+    s.addEventListener('pointerleave', () => tip.hide());
+  });
+}
+
+// ---------- math
+function pearson(a, b) {
+  const n = a.length; if (n < 3) return null;
+  const ma = a.reduce((s, v) => s + v, 0) / n, mb = b.reduce((s, v) => s + v, 0) / n;
+  let sab = 0, saa = 0, sbb = 0;
+  for (let i = 0; i < n; i++) { const da = a[i] - ma, db = b[i] - mb; sab += da * db; saa += da * da; sbb += db * db; }
+  return saa && sbb ? sab / Math.sqrt(saa * sbb) : null;
+}
+const sum = (arr) => arr.reduce((s, v) => s + (v || 0), 0);
+function monthBefore(iso) { const [y, m, d] = iso.split('-').map(Number); const t = new Date(Date.UTC(y, m - 2, d)); return t.toISOString().slice(0, 10); }
+
+// ---------- render
+function render() {
+  const S = D.series;
+  const vk = (S.vkospi || []).map((r) => ({ d: r[0], v: r[1], src: r[2] }));
+  const kospi = new Map((S.kospi || []).map((r) => [r[0], r[1]]));
+  const flows = (S.flows || []).map((r) => ({ d: r[0], personal: r[1], foreign: r[2], inst: r[3] }));
+  const retail = (S.retail || []).filter((r) => r[0] >= '2026-01-01').map((r) => ({ d: r[0], deposit: r[1], credit: r[2], fund: r[3] }));
+
+  // VKOSPI
+  const vl = vk[vk.length - 1];
+  let ledeVk = 'VKOSPI 자료가 아직 없어요.';
+  if (vl) {
+    const v = vl.v, zone = v >= 50 ? ['금융위기·코로나급(50 이상)', 'p-bad'] : v >= 30 ? ['변동성이 큰 장(30~50)', 'p-warn'] : ['평상시 범위(30 미만)', 'p-ok'];
+    const limit = 100 / (v / 100), opened = v < 40;
+    $('vkKpis').innerHTML = `
+      <div class="kpi"><div class="l">VKOSPI (${esc(ymd(vl.d))})</div><div class="v">${v.toFixed(2)}</div><div class="n"><span class="pill ${zone[1]}">${zone[0]}</span></div></div>
+      <div class="kpi"><div class="l">하루 예상 폭 (÷16)</div><div class="v">±${(v / 16).toFixed(1)}%</div><div class="n">한 달이면 ±${(v / Math.sqrt(12)).toFixed(1)}%</div></div>
+      <div class="kpi"><div class="l">외국인 투자한도 (손실한도 100억)</div><div class="v">${Math.round(limit)}억</div><div class="n">평상시(20) 500억의 ${Math.round((20 / v) * 100)}%</div></div>
+      <div class="kpi"><div class="l">VKOSPI 30이면 한도</div><div class="v">${(v / 30).toFixed(1)}배</div><div class="n">30대 진입 <span class="pill ${opened ? 'p-ok' : 'p-bad'}">${opened ? '진입' : '아직'}</span></div></div>`;
+    ledeVk = `VKOSPI는 <b>${v.toFixed(2)}</b>로 ${zone[0]}이에요. 외국인 한도는 평상시의 <b>${Math.round((20 / v) * 100)}%</b>이고, 30까지 내려오면 지금의 <b>${(v / 30).toFixed(1)}배</b>를 담을 수 있어요.`;
+    const fromK = vk.some((r) => r.src === 'K');
+    $('vkChartTitle').textContent = `VKOSPI 일별 종가 (${md(vk[0].d)}~${md(vl.d)})`;
+    $('vkNote').textContent = `${vk.length}거래일 · 점선은 20·30·50 · 출처: ${fromK ? '한국거래소 통계정보(KRX Open API), 최근일은 Investing.com' : 'Investing.com'}`;
+    lineChart($('vkChart'), vk, { refs: [20, 30, 50], bands: [[50, 999, 'var(--band50)'], [30, 50, 'var(--band30)']], color: 'var(--fg)', fmt: (x) => x.toFixed(2), fmtTick: (x) => x, label: 'VKOSPI' });
+  }
+  const calc = () => {
+    const L = Number(($('loss').value || '').replace(/[^\d]/g, ''));
+    if (!vl || !L) { $('calcOut').textContent = '—'; $('calcRows').textContent = ''; return; }
+    const at = (v) => L / (v / 100);
+    $('calcOut').textContent = `투자한도 ${nf.format(Math.round(at(vl.v)))}원`;
+    $('calcRows').innerHTML = `지금 VKOSPI ${vl.v.toFixed(1)} 기준<br>VKOSPI 30이면 ${nf.format(Math.round(at(30)))}원 · 20이면 ${nf.format(Math.round(at(20)))}원`;
+  };
+  $('loss').addEventListener('input', (e) => { const n = e.target.value.replace(/[^\d]/g, ''); e.target.value = n ? nf.format(Number(n)) : ''; calc(); });
+  calc();
+
+  // Foreign flows: last 60 trading days
+  const win = flows.slice(-60);
+  let ledeFlow = '';
+  if (win.length) {
+    const fl = win[win.length - 1], f5 = sum(win.slice(-5).map((r) => r.foreign)), f20 = sum(win.slice(-20).map((r) => r.foreign));
+    $('flowKpis').innerHTML = `
+      <div class="kpi"><div class="l">외국인 순매수 (${esc(ymd(fl.d))})</div><div class="v ${cls(fl.foreign)}">${eok(fl.foreign, true)}</div><div class="n">개인 ${eok(fl.personal, true)} · 기관 ${eok(fl.inst, true)}</div></div>
+      <div class="kpi"><div class="l">최근 5거래일 합계</div><div class="v ${cls(f5)}">${eok(f5, true)}</div><div class="n">${win.slice(-5).filter((r) => r.foreign > 0).length}일 순매수</div></div>
+      <div class="kpi"><div class="l">최근 20거래일 합계</div><div class="v ${cls(f20)}">${eok(f20, true)}</div><div class="n">${win.slice(-20).filter((r) => r.foreign > 0).length}일 순매수</div></div>`;
+    ledeFlow = ` 외국인은 최근 5거래일 동안 <b>${eok(Math.abs(f5))}원</b>을 ${f5 >= 0 ? '순매수' : '순매도'}했어요.`;
+    // correlation, both ways, over the same 60-day window where KOSPI closes exist
+    const both = win.filter((r) => kospi.has(r.d));
+    let cum = 0; const cumRows = both.map((r) => ({ d: r.d, v: (cum += r.foreign || 0) }));
+    const rLevel = pearson(cumRows.map((r) => r.v), both.map((r) => kospi.get(r.d)));
+    const kd = [...kospi.keys()].sort();
+    const daily = both.map((r) => { const i = kd.indexOf(r.d); return i > 0 ? { f: r.foreign, c: kospi.get(r.d) / kospi.get(kd[i - 1]) - 1 } : null; }).filter(Boolean);
+    const rDaily = pearson(daily.map((x) => x.f), daily.map((x) => x.c));
+    const range = both.length ? `${ymd(both[0].d)}~${ymd(both[both.length - 1].d)}, ${both.length}거래일` : '';
+    $('corr').innerHTML = `
+      <div class="kpi"><div class="l">① 외국인 누적 순매수 vs 코스피 지수</div><div class="v">${rLevel == null ? '—' : rLevel.toFixed(2)}</div><div class="n">두 흐름이 얼마나 같이 움직였는지 · ${esc(range)}</div></div>
+      <div class="kpi"><div class="l">② 일별 순매수 vs 일별 등락률</div><div class="v">${rDaily == null ? '—' : rDaily.toFixed(2)}</div><div class="n">외국인이 산 날 올랐는지 · ${daily.length}거래일</div></div>`;
+    lineChart($('kospiChart'), both.map((r) => ({ d: r.d, v: kospi.get(r.d) })), { color: 'var(--fg)', fmt: (x) => x.toFixed(2), label: '코스피' });
+    lineChart($('cumChart'), cumRows, { color: 'var(--accent)', fmt: (x) => eok(x, true), fmtTick: (x) => eok(x, true), label: '외국인 누적 순매수' });
+    barChart($('flowBars'), win.map((r) => ({ d: r.d, v: r.foreign || 0 })), { label: '외국인 일별 순매수' });
+    $('flowTable').innerHTML = '<thead><tr><th>날짜</th><th>개인</th><th>외국인</th><th>기관</th></tr></thead><tbody>' +
+      win.slice(-5).reverse().map((r) => `<tr><td>${esc(md(r.d))}</td><td class="${cls(r.personal)}">${eok(r.personal, true)}</td><td class="${cls(r.foreign)}">${eok(r.foreign, true)}</td><td class="${cls(r.inst)}">${eok(r.inst, true)}</td></tr>`).join('') + '</tbody>';
+  }
+
+  // Stocks
+  const names = D.names || {};
+  $('stocks').innerHTML = '';
+  for (const code of Object.keys(names)) {
+    const rows = (S['stock_' + code] || []).map((r) => ({ d: r[0], net: r[1], hold: r[2], close: r[3] }));
+    if (!rows.length) continue;
+    const last = rows[rows.length - 1], amt = (r) => (r.net != null && r.close ? (r.net * r.close) / 1e8 : 0);
+    const a1 = amt(last), a5 = sum(rows.slice(-5).map(amt)), a20 = sum(rows.slice(-20).map(amt));
+    const h20 = rows.length > 20 ? rows[rows.length - 21] : rows[0];
+    const box = document.createElement('div'); box.className = 'kpi';
+    box.innerHTML = `<h3>${esc(names[code])} 외국인</h3>
+      <div class="n">순매수 ≈ ${esc(md(last.d))} <b class="${cls(a1)}">${eok(a1, true)}</b> · 5일 <b class="${cls(a5)}">${eok(a5, true)}</b> · 20일 <b class="${cls(a20)}">${eok(a20, true)}</b></div>
+      <div class="n">보유율 ${last.hold != null ? last.hold.toFixed(2) + '%' : '—'} (20거래일 전 대비 ${h20 && h20.hold != null && last.hold != null ? sign(last.hold - h20.hold) + (last.hold - h20.hold).toFixed(2) + '%p' : '—'})</div>
+      <div class="fig mini" role="img" aria-label="${esc(names[code])} 외국인 보유율 추이"></div>`;
+    $('stocks').appendChild(box);
+    lineChart(box.querySelector('.fig'), rows.filter((r) => r.hold != null).map((r) => ({ d: r.d, v: r.hold })), { color: 'var(--accent)', fmt: (x) => x.toFixed(2) + '%', fmtTick: (x) => x.toFixed(1) + '%', label: '외국인 보유율' });
+  }
+
+  // Retail money
+  $('retail').innerHTML = '';
+  let ledeRetail = '';
+  if (retail.length) {
+    const last = retail[retail.length - 1], ref = monthBefore(last.d);
+    const prevRow = [...retail].reverse().find((r) => r.d <= ref) || retail[0];
+    const items = [['deposit', '고객예탁금'], ['credit', '신용잔고'], ['fund', '주식형펀드']];
+    for (const [k, label] of items) {
+      const peak = retail.reduce((a, r) => (r[k] != null && (a == null || r[k] > a[k]) ? r : a), null);
+      const vsPeak = peak ? last[k] / peak[k] - 1 : null, vsMonth = prevRow[k] ? last[k] / prevRow[k] - 1 : null;
+      const box = document.createElement('div'); box.className = 'kpi';
+      box.innerHTML = `<div class="l">${label} (${esc(ymd(last.d))})</div><div class="v">${eok(last[k])}</div>
+        <div class="n">올해 고점 ${eok(peak && peak[k])} (${peak ? esc(md(peak.d)) : '—'}) 대비 <b class="${cls(vsPeak)}">${pct(vsPeak)}</b></div>
+        <div class="n">1개월 전(${esc(md(prevRow.d))}) 대비 <b class="${cls(vsMonth)}">${pct(vsMonth)}</b></div>
+        <div class="fig mini" role="img" aria-label="${label} 올해 추이"></div>`;
+      $('retail').appendChild(box);
+      lineChart(box.querySelector('.fig'), retail.filter((r) => r[k] != null).map((r) => ({ d: r.d, v: r[k] })), { color: 'var(--fg)', fmt: (x) => eok(x), fmtTick: (x) => eok(x), mark: peak && { d: peak.d, label: '고점' }, label });
+      if (k === 'deposit' && vsPeak != null && vsMonth != null) ledeRetail = ` 고객예탁금은 올해 고점보다 <b>${Math.abs(vsPeak * 100).toFixed(1)}%</b> ${vsPeak < 0 ? '적고' : '많고'}, 1개월 전보다 <b>${Math.abs(vsMonth * 100).toFixed(1)}%</b> ${vsMonth < 0 ? '줄었어요' : '늘었어요'}.`;
+    }
+  }
+  if (flows.length) {
+    const p5 = sum(flows.slice(-5).map((r) => r.personal)), p20 = sum(flows.slice(-20).map((r) => r.personal));
+    $('retailFlow').innerHTML = `
+      <div class="kpi"><div class="l">개인 순매수 최근 5거래일</div><div class="v ${cls(p5)}">${eok(p5, true)}</div><div class="n">코스피, 네이버 증권 기준</div></div>
+      <div class="kpi"><div class="l">개인 순매수 최근 20거래일</div><div class="v ${cls(p20)}">${eok(p20, true)}</div><div class="n">외국인과 반대로 움직였는지 함께 보세요</div></div>`;
+  }
+
+  $('lede').innerHTML = ledeVk + ledeFlow + ledeRetail;
+  const st = D.status || {};
+  const failed = Object.entries(st).filter(([, v]) => v !== 'ok').map(([k]) => k);
+  $('srcLine').textContent = `출처: VKOSPI ${vk.some((r) => r.src === 'K') ? '한국거래소 통계정보(KRX Open API)·' : ''}Investing.com · 투자자별 순매수·종목 외국인·증시자금동향 네이버 증권 · 코스피 지수 Yahoo Finance.` +
+    (failed.length ? ` 마지막 수집에서 실패한 항목: ${failed.join(', ')} (이전 값 유지).` : '');
+}
+
+// ---------- boot
+function showAsOf(env) {
+  const t = env.updatedAt ? env.updatedAt.replace('T', ' ').slice(0, 16) : '';
+  $('asof').textContent = t ? `업데이트 ${t}` : '';
+}
+async function unlock(pw, remember) {
+  $('openBtn').disabled = true; $('lockMsg').textContent = '';
+  try {
+    D = await decryptEnv(ENV, pw);
+    if (remember) store.set(pw); else store.del();
+    $('lock').hidden = true; $('app').hidden = false; $('lockBtn').hidden = false;
+    render();
+  } catch (e) {
+    store.del();
+    $('lockMsg').textContent = '비밀번호가 맞지 않아요.';
+  } finally { $('openBtn').disabled = false; }
+}
+$('lockForm').addEventListener('submit', (e) => { e.preventDefault(); unlock($('pw').value, $('remember').checked); });
+$('lockBtn').addEventListener('click', () => { store.del(); location.reload(); });
+(async () => {
+  try {
+    const r = await fetch(DATA_URL, { cache: 'no-store' });
+    if (!r.ok) throw new Error(r.status);
+    ENV = await r.json();
+    showAsOf(ENV);
+    const last = ENV.last || {};
+    $('lockStatus').textContent = Object.keys(last).length ? `마지막 자료: VKOSPI ${last.vkospi || '—'} · 수급 ${last.flows || '—'} · 증시자금 ${last.retail || '—'}` : '';
+    const saved = store.get();
+    if (saved) { $('remember').checked = true; unlock(saved, true); }
+  } catch (e) {
+    $('asof').textContent = '';
+    $('lockMsg').textContent = '아직 데이터 파일이 없어요. 자동 수집이 한 번 돌고 나면 열 수 있어요.';
+    $('openBtn').disabled = true;
+  }
+})();
+}
+</script>
+</body>
+</html>

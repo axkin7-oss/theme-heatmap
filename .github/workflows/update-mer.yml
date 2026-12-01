@@ -1,0 +1,38 @@
+name: Update Mer dashboard
+
+on:
+  schedule:
+    - cron: "50 7 * * 1-5"    # 16:50 KST, after the Korean close
+    - cron: "20 23 * * 0-4"   # 08:20 KST next morning, for figures published a day late
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: mer-data
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r scripts/requirements-mer.txt
+      - name: Collect and encrypt (logs show counts and dates only)
+        run: python scripts/update_mer.py
+        env:
+          MER_PASSWORD: ${{ secrets.MER_PASSWORD }}
+          KRX_API_KEY: ${{ secrets.KRX_API_KEY }}
+      - name: Commit data
+        run: |
+          git config user.name "mer-bot"
+          git config user.email "mer-bot@users.noreply.github.com"
+          git add data/mer.enc.json
+          git diff --cached --quiet && exit 0
+          git commit -m "Update mer data $(date -u +%F)"
+          for i in 1 2 3; do git pull --rebase origin main && git push && exit 0; sleep 5; done
+          exit 1
