@@ -5,6 +5,11 @@ on:
     - cron: "50 7 * * 1-5"    # 16:50 KST, after the Korean close
     - cron: "20 23 * * 0-4"   # 08:20 KST next morning, for figures published a day late
   workflow_dispatch:
+    inputs:
+      selftest_pubkey:
+        description: "점검용 공개키(base64). 비워 두면 평소처럼 수집만 해요."
+        required: false
+        default: ""
 
 permissions:
   contents: write
@@ -27,6 +32,7 @@ jobs:
         env:
           MER_PASSWORD: ${{ secrets.MER_PASSWORD }}
           KRX_API_KEY: ${{ secrets.KRX_API_KEY }}
+          MER_SELFTEST_PUBKEY: ${{ inputs.selftest_pubkey }}
       - name: Commit data
         run: |
           git config user.name "mer-bot"

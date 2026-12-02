@@ -11,6 +11,11 @@ GitHub Actions 에서 평일 장 마감 뒤(16:50 KST)와 다음 날 아침(08:2
 - 코스피 투자자별 순매수(억원): 네이버 증권 투자자별 매매동향
 - 삼성전자·SK하이닉스 외국인 순매수량(주)·보유율(%)·종가: 네이버 증권
 - 고객예탁금·신용잔고·주식형펀드(억원): 네이버 증권 증시자금동향
+- 미국 유동성(모두 10억 달러 단위로 저장)
+  - 연준 총자산·지급준비금·TGA·RRP·SRF(상설 레포): 세인트루이스 연준 FRED (원자료 연준 H.4.1·뉴욕 연준)
+  - MMF 총액: ICI 주간 발표
+  - 주식형 펀드+ETF 주간 유출입: ICI 주간 추정치
+  - 마진 부채(증권 신용 잔고): FINRA 월간 통계
 
 필요한 Secret
 - MER_PASSWORD (필수): 암호화 비밀번호. 없으면 아무것도 쓰지 않고 실패한다.
@@ -18,6 +23,7 @@ GitHub Actions 에서 평일 장 마감 뒤(16:50 KST)와 다음 날 아침(08:2
 """
 import argparse
 import base64
+import bisect
 import hashlib
 import json
 import math
@@ -26,8 +32,9 @@ import re
 import sys
 import time
 from datetime import date, datetime, timedelta
-from io import StringIO
+from io import BytesIO, StringIO
 from pathlib import Path
+from urllib.parse import urljoin
 from zoneinfo import ZoneInfo
 
 import pandas as pd
@@ -266,6 +273,367 @@ def retail_money(hist, today):
     return got
 
 
+# ------------------------------------------------------------------ 미국 유동성
+
+US_START = date(2021, 1, 1)     # 미국 차트 시작점: RRP 가 차오르기 시작한 해
+SRF_START = date(2021, 7, 1)    # 상설 레포(SRF)는 2021년 7월에 생겼다
+UA_US = {"User-Agent": UA["User-Agent"], "Accept-Language": "en-US,en;q=0.9"}
+FRED_CSV = "https://fred.stlouisfed.org/graph/fredgraph.csv"
+ICI = "https://www.ici.org"
+FINRA_PAGE = "https://www.finra.org/rules-guidance/key-topics/margin-accounts/margin-statistics"
+DIAG = {}   # 원자료 모양. 시험 실행(--selftest-pubkey)에서만 봉인해서 내보낸다
+
+
+def fetch(url, binary=False):
+    """일반 요청이 막히면(403 등) 브라우저 흉내로 한 번 더 시도한다."""
+    errors = []
+    for i in range(2):
+        try:
+            r = requests.get(url, headers=UA_US, timeout=45)
+            if r.status_code == 200:
+                return r.content if binary else r.text
+            errors.append(f"req:{r.status_code}")
+            if r.status_code == 404:
+                raise RuntimeError(f"404 {url}")
+        except RuntimeError:
+            raise
+        except Exception as e:
+            errors.append(f"req:{type(e).__name__}")
+        time.sleep(2 * (i + 1))
+    from curl_cffi import requests as creq
+    for profile in ("chrome", "safari"):
+        try:
+            r = creq.get(url, impersonate=profile, timeout=45)
+            if r.status_code == 200:
+                return r.content if binary else r.text
+            errors.append(f"{profile}:{r.status_code}")
+        except Exception as e:
+            errors.append(f"{profile}:{type(e).__name__}")
+    raise RuntimeError(f"{url.split('/')[2]} 접속 실패: {', '.join(errors)}")
+
+
+def r1(v):
+    return None if v is None else round(v, 1)
+
+
+def r2(v):
+    return None if v is None else round(v, 2)
+
+
+def billions(s):
+    """FRED 는 시리즈마다 백만/10억 달러 단위가 섞여 있다. 크기로 보고 10억 달러로 맞춘다."""
+    vals = sorted(abs(v) for v in s.values() if v)
+    med = vals[len(vals) // 2] if vals else 0
+    return {d: v / 1000 for d, v in s.items()} if med > 50_000 else s
+
+
+def fred(sid, start=US_START):
+    text = fetch(f"{FRED_CSV}?id={sid}&cosd={start.isoformat()}")
+    df = pd.read_csv(StringIO(text))
+    out = {}
+    for d, v in zip(df.iloc[:, 0], df.iloc[:, -1]):
+        dd, vv = parse_date(d), num(v)
+        if dd and vv is not None and dd >= start:
+            out[dd] = vv
+    DIAG.setdefault("fred", {})[sid] = {"cols": [str(c) for c in df.columns], "n": len(out),
+                                        "tail": [[k.isoformat(), v] for k, v in sorted(out.items())[-4:]]}
+    if not out:
+        raise RuntimeError(f"{sid}: 빈 응답")
+    return out
+
+
+def us_fed(fed, rrp_daily):
+    """수요일 기준 [연준 총자산, 지급준비금, TGA, 그날 RRP] 와 매일 RRP."""
+    walcl, res, tga = billions(fred("WALCL")), billions(fred("WRESBAL")), billions(fred("WTREGEN"))
+    rrp = billions(fred("RRPONTSYD"))
+    for d, v in rrp.items():
+        rrp_daily[d] = r2(v)
+    days = sorted(rrp)
+
+    def rrp_on(d):  # 그 수요일 값, 휴일이면 바로 앞 영업일 값
+        i = bisect.bisect_right(days, d) - 1
+        return rrp[days[i]] if i >= 0 and (d - days[i]).days <= 5 else None
+
+    for d in sorted(set(walcl) | set(res) | set(tga)):
+        fed[d] = [r1(walcl.get(d)), r1(res.get(d)), r1(tga.get(d)), r2(rrp_on(d))]
+    return len(fed)
+
+
+def srf_nyfed(start):
+    url = (f"https://markets.newyorkfed.org/api/rp/results/search.json?startDate={start.isoformat()}"
+           f"&endDate={date.today().isoformat()}&operationTypes=Repo")
+    j = json.loads(fetch(url))
+    ops = (j.get("repo") or {}).get("operations") or []
+    DIAG["srf_nyfed"] = {"keys": list(j.keys())[:6], "n": len(ops), "last": ops[-1] if ops else None}
+    out = {}
+    for op in ops:
+        d, amt = parse_date(op.get("operationDate")), num(op.get("totalAmtAccepted"))
+        if d and amt is not None:
+            out[d] = out.get(d, 0) + amt / 1e9
+    return out
+
+
+def us_srf(srf_daily):
+    """SRF 사용액(10억 달러). FRED 가 안 되면 뉴욕 연준 API."""
+    try:
+        s, src = billions(fred("RPONTTLD", SRF_START)), "fred"
+    except Exception as e:
+        DIAG["srf_fred_error"] = str(e)[:200]
+        s, src = srf_nyfed(SRF_START), "nyfed"
+    DIAG["srf_src"] = src
+    for d, v in s.items():
+        srf_daily[d] = r2(v)
+    return len(s)
+
+
+# --- 엑셀 표 읽기 (ICI·FINRA 는 표 모양이 가끔 바뀌어서 제목 글자로 칸을 찾는다)
+
+def load_book(content):
+    """xls·xlsx, 또는 xls 이름을 단 HTML 표를 {시트: [행...]} 로."""
+    if content[:2] == b"PK":
+        book = pd.read_excel(BytesIO(content), header=None, sheet_name=None, engine="openpyxl")
+    elif content[:4] == b"\xd0\xcf\x11\xe0":
+        book = pd.read_excel(BytesIO(content), header=None, sheet_name=None, engine="xlrd")
+    else:
+        tables = pd.read_html(StringIO(content.decode("utf-8", "replace")))
+        book = {f"html{i}": t for i, t in enumerate(tables)}
+    return {name: [list(r) for r in df.itertuples(index=False)] for name, df in book.items()}
+
+
+def dump(book, head=45, tail=6, width=18):
+    def cell(v):
+        if v is None or (isinstance(v, float) and math.isnan(v)):
+            return ""
+        return str(v)[:40]
+    out = {}
+    for name, rows in book.items():
+        pick = rows[:head] + (rows[-tail:] if len(rows) > head else [])
+        out[name] = {"shape": [len(rows), max((len(r) for r in rows), default=0)],
+                     "rows": [[cell(c) for c in r[:width]] for r in pick]}
+    return out
+
+
+def cell_date(v):
+    if isinstance(v, pd.Timestamp):
+        return None if pd.isna(v) else v.date()
+    if isinstance(v, datetime):
+        return v.date()
+    if isinstance(v, date):
+        return v
+    if not isinstance(v, str):
+        return None
+    s = v.strip()
+    m = re.fullmatch(r"(\d{1,2})/(\d{1,2})/(\d{2}|\d{4})", s)
+    if m:
+        mo, dd, yy = map(int, m.groups())
+        try:
+            return date(yy + 2000 if yy < 100 else yy, mo, dd)
+        except ValueError:
+            return None
+    m = re.fullmatch(r"([A-Za-z]{3})[a-z]*\.?[-\s']*(\d{2}|\d{4})", s)
+    if m and m.group(1).title() in MONTHS:
+        yy = int(m.group(2))
+        return date(yy + 2000 if yy < 100 else yy, MONTHS[m.group(1).title()], 1)
+    m = re.fullmatch(r"(\d{4})[-/.](\d{1,2})", s)
+    if m and 1 <= int(m.group(2)) <= 12:
+        return date(int(m.group(1)), int(m.group(2)), 1)
+    if re.fullmatch(r"\d{4}-\d{2}-\d{2}( 00:00:00)?", s):
+        return parse_date(s)
+    return None
+
+
+def text_of(v):
+    return v.strip() if isinstance(v, str) else ""
+
+
+def transpose(rows):
+    w = max((len(r) for r in rows), default=0)
+    return [[r[j] if j < len(r) else None for r in rows] for j in range(w)]
+
+
+def date_header(rows):
+    """날짜가 가장 많이 들어 있는 행: (행 번호, {열: 날짜})."""
+    best = (None, {})
+    for i, r in enumerate(rows[:80]):
+        ds = {j: cell_date(c) for j, c in enumerate(r)}
+        ds = {j: d for j, d in ds.items() if d}
+        if len(ds) > len(best[1]):
+            best = (i, ds)
+    return best
+
+
+def parse_mmf(book):
+    """주(週)가 열로 놓인 표에서 'Total' 행(없으면 그 아래 Retail+Institutional)을 읽는다."""
+    for rows in book.values():
+        for grid in (rows, transpose(rows)):
+            hi, dcols = date_header(grid)
+            if len(dcols) < 2:
+                continue
+            body = grid[hi + 1:]
+            for k, r in enumerate(body):
+                lab = next((text_of(c).lower() for c in r if text_of(c)), "")
+                if not lab.startswith("total") or "retail" in lab or "institution" in lab:
+                    continue
+                out = {d: num(r[j]) for j, d in dcols.items() if j < len(r) and num(r[j])}
+                if len(out) < 2:  # 'Total' 이 제목 줄이면 바로 아래 두 줄을 더한다
+                    sub = body[k + 1:k + 3]
+                    out = {d: sum(num(x[j]) or 0 for x in sub) for j, d in dcols.items()}
+                    out = {d: v for d, v in out.items() if v}
+                if len(out) >= 2:
+                    return out
+    raise RuntimeError("MMF 표 형식 확인 필요")
+
+
+def parse_flows(book):
+    """주(週)가 행으로 놓인 표. 머리글 몇 줄을 이어 붙여 'Equity / Domestic / World' 칸을 찾는다."""
+    for rows in book.values():
+        for grid in (rows, transpose(rows)):
+            counts = {}
+            for r in grid:
+                for j, c in enumerate(r[:3]):
+                    if cell_date(c):
+                        counts[j] = counts.get(j, 0) + 1
+            if not counts or max(counts.values()) < 4:
+                continue
+            dj = max(counts, key=counts.get)
+            first = next(i for i, r in enumerate(grid) if dj < len(r) and cell_date(r[dj]))
+            heads = grid[max(0, first - 6):first]
+            width = max(len(r) for r in grid)
+            labels = [""] * width
+            for h in heads:   # 병합된 묶음 제목(예: Equity)은 오른쪽 칸으로 이어 붙인다
+                carry = ""
+                for j in range(width):
+                    t = text_of(h[j]) if j < len(h) else ""
+                    carry = t or carry
+                    labels[j] += " " + (t or (carry if j > dj else ""))
+            labels = [" ".join(l.split()).lower() for l in labels]
+            find = lambda f: next((j for j, l in enumerate(labels) if j != dj and f(l)), None)
+            je = find(lambda l: "equity" in l and "domestic" not in l and "world" not in l)
+            jdom, jw = find(lambda l: "domestic" in l), find(lambda l: "world" in l)
+            DIAG.setdefault("flows_labels", labels[:20])
+            if je is None:
+                continue
+            out = {}
+            for r in grid[first:]:
+                d = cell_date(r[dj]) if dj < len(r) else None
+                if not d:
+                    continue
+                v = [num(r[j]) if j is not None and j < len(r) else None for j in (je, jdom, jw)]
+                if v[0] is not None:
+                    out[d] = v
+            if len(out) >= 4:
+                return out
+    raise RuntimeError("펀드 유출입 표 형식 확인 필요")
+
+
+def parse_margin(book):
+    """'Debit Balances in Customers' Securities Margin Accounts' 칸(백만 달러)."""
+    for rows in book.values():
+        for i, r in enumerate(rows[:40]):
+            cols = [j for j, c in enumerate(r) if "debit" in text_of(c).lower()]
+            if not cols:
+                continue
+            jd, out = cols[0], {}
+            for rr in rows[i + 1:]:
+                d = next((cell_date(c) for c in rr[:3] if cell_date(c)), None)
+                v = num(rr[jd]) if jd < len(rr) else None
+                if d and v:
+                    out[d] = v
+            if len(out) > 12:
+                return out
+    raise RuntimeError("FINRA 표 형식 확인 필요")
+
+
+def links_on(page, pattern):
+    html = fetch(page)
+    hrefs = sorted(set(re.findall(r'href="([^"#]+)"', html)))
+    return [urljoin(page, h) for h in hrefs if re.search(pattern, h, re.I)]
+
+
+def ici_mmf(hist):
+    """ICI 주간 MMF 총액(10억 달러). 발표 파일에는 최근 20주만 있어서 매번 쌓아 둔다."""
+    page = f"{ICI}/research/stats/mmf"
+    urls = links_on(page, r"mm_summary_data[^\"]*\.xlsx?$") or [f"{ICI}/mm_summary_data_2025.xls"]
+    content = fetch(urls[0], binary=True)
+    book = load_book(content)
+    DIAG["ici_mmf"] = {"url": urls[0], "magic": content[:8].hex(), "dump": dump(book)}
+    got = parse_mmf(book)
+    for d, v in got.items():
+        hist[d] = r1(v / 1000 if v > 100_000 else v)
+    # 지난해 파일이 남아 있는지(1년 전 비교용) 살핀다
+    seen = {}
+    for y in range(US_START.year, date.today().year + 1):
+        u = f"{ICI}/mm_summary_data_{y}.xls"
+        if u == urls[0]:
+            continue
+        try:
+            b = load_book(fetch(u, binary=True))
+            old = parse_mmf(b)
+            seen[y] = [min(old).isoformat(), max(old).isoformat(), len(old)]
+            for d, v in old.items():
+                hist.setdefault(d, r1(v / 1000 if v > 100_000 else v))
+        except Exception as e:
+            seen[y] = str(e)[:80]
+    DIAG["ici_mmf_years"] = seen
+    return len(got)
+
+
+def ici_flows(hist):
+    """ICI 주식형 펀드+ETF 주간 순유입 [주식 합계, 미국 주식, 해외 주식] (10억 달러)."""
+    page = f"{ICI}/research/stats/combined_flows"
+    urls = links_on(page, r"combined_flows_data[^\"]*\.xlsx?$") or [f"{ICI}/combined_flows_data_{date.today().year}.xls"]
+    content = fetch(urls[0], binary=True)
+    book = load_book(content)
+    DIAG["ici_flows"] = {"url": urls[0], "magic": content[:8].hex(), "dump": dump(book)}
+    got = parse_flows(book)
+    scale = 1000 if max(abs(v[0]) for v in got.values()) > 2000 else 1   # 백만 달러 → 10억 달러
+    for d, v in got.items():
+        hist[d] = [r2(x / scale) if x is not None else None for x in v]
+    seen = {}
+    for y in range(US_START.year, date.today().year):
+        u = f"{ICI}/combined_flows_data_{y}.xls"
+        if u in urls:
+            continue
+        try:
+            old = parse_flows(load_book(fetch(u, binary=True)))
+            seen[y] = [min(old).isoformat(), max(old).isoformat(), len(old)]
+            for d, v in old.items():
+                hist.setdefault(d, [r2(x / scale) if x is not None else None for x in v])
+        except Exception as e:
+            seen[y] = str(e)[:80]
+    DIAG["ici_flows_years"] = seen
+    return len(got)
+
+
+def finra_margin(hist):
+    """FINRA 마진 부채(증권 신용 잔고), 월말 기준 10억 달러."""
+    urls = links_on(FINRA_PAGE, r"margin-statistics[^\"]*\.xlsx?$") or \
+        ["https://www.finra.org/sites/default/files/2021-03/margin-statistics.xlsx"]
+    content = fetch(urls[0], binary=True)
+    book = load_book(content)
+    DIAG["finra"] = {"url": urls[0], "magic": content[:8].hex(), "dump": dump(book, head=12, tail=14)}
+    got = parse_margin(book)
+    for d, v in got.items():
+        if d >= US_START - timedelta(days=400):
+            hist[d] = r1(v / 1000 if v > 50_000 else v)
+    return len(got)
+
+
+def us_probe():
+    """시험 실행에서만: MMF 장기 자료 후보(FRED 분기·OFR 월간)를 살펴 DIAG 에 남긴다."""
+    for sid in ("MMMFFAQ027S", "BOGZ1FL634090073Q"):
+        try:
+            fred(sid, date(2020, 1, 1))
+        except Exception as e:
+            DIAG.setdefault("fred", {})[sid] = str(e)[:120]
+    for u in ("https://data.financialresearch.gov/v1/metadata/mnemonics?dataset=mmf",
+              "https://data.financialresearch.gov/v1/metadata/search?query=*total*&dataset=mmf"):
+        try:
+            DIAG.setdefault("ofr", {})[u] = fetch(u)[:4000]
+        except Exception as e:
+            DIAG.setdefault("ofr", {})[u] = str(e)[:120]
+
+
 # ------------------------------------------------------------------ 조립
 
 def to_dict(rows, width):
@@ -307,6 +675,9 @@ def main():
     flows = {d: r for d, r in to_dict(ps.get("flows"), 3).items() if any(v not in (None, 0) for v in r)}
     retail = to_dict(ps.get("retail"), 3)
     stocks = {code: to_dict(ps.get(f"stock_{code}"), 3) for code in STOCKS}
+    us_fed_rows, us_rrp = to_dict(ps.get("us_fed"), 4), to_dict(ps.get("us_rrp"), 1)
+    us_srf_rows, us_mmf = to_dict(ps.get("us_srf"), 1), to_dict(ps.get("us_mmf"), 1)
+    us_flows, us_margin = to_dict(ps.get("us_flows"), 3), to_dict(ps.get("us_margin"), 1)
 
     now = datetime.now(KST)
     today = now.date()
@@ -331,8 +702,16 @@ def main():
     for code in STOCKS:
         run(f"stock_{code}", lambda code=code: stock_rows(code, stocks[code]))
     run("retail", lambda: retail_money(retail, today))
+    run("us_fed", lambda: us_fed(us_fed_rows, us_rrp))
+    run("us_srf", lambda: us_srf(us_srf_rows))
+    run("us_mmf", lambda: ici_mmf(us_mmf))
+    run("us_flows", lambda: ici_flows(us_flows))
+    run("us_margin", lambda: finra_margin(us_margin))
+    if args.selftest_pubkey:
+        us_probe()
 
     keep_from = FLOW_START - timedelta(days=60)
+    srf_last = max(us_srf_rows) if us_srf_rows else None
     payload = {
         "v": 1,
         "updatedAt": now.isoformat(timespec="minutes"),
@@ -344,6 +723,13 @@ def main():
             "flows": to_rows(flows),
             "retail": to_rows(retail),
             **{f"stock_{code}": to_rows(rows) for code, rows in stocks.items()},
+            # 미국: 모두 10억 달러. us_fed = [연준 총자산, 지급준비금, TGA, 그날 RRP] (수요일)
+            "us_fed": to_rows(us_fed_rows),
+            "us_rrp": to_rows(us_rrp),
+            "us_srf": to_rows({d: v for d, v in us_srf_rows.items() if v or d == srf_last}),  # 쓴 날만 + 마지막 날
+            "us_mmf": to_rows(us_mmf),
+            "us_flows": to_rows(us_flows),   # [주식형 합계, 미국 주식, 해외 주식]
+            "us_margin": to_rows(us_margin),
         },
     }
     last = {k: (v[-1][0] if v else None) for k, v in payload["series"].items()}
@@ -357,11 +743,14 @@ def main():
     for k, v in payload["series"].items():
         log(f"{k}: {len(v)} rows, {v[0][0] if v else None} .. {v[-1][0] if v else None}")
 
-    if args.selftest_pubkey:  # 시험용: 일부 값을 공개키로 봉인해서만 로그에 남긴다
+    if args.selftest_pubkey:  # 시험용: 값과 원자료 모양을 공개키로 봉인해서만 로그에 남긴다
         from cryptography.hazmat.primitives import hashes, serialization
         from cryptography.hazmat.primitives.asymmetric import padding
-        pub = serialization.load_pem_public_key(args.selftest_pubkey.encode())
-        data = json.dumps(payload, ensure_ascii=False).encode()
+        pem = args.selftest_pubkey.strip()
+        if not pem.startswith("-----BEGIN"):   # 한 줄로 넘긴 base64 PEM
+            pem = base64.b64decode(pem).decode()
+        pub = serialization.load_pem_public_key(pem.encode())
+        data = json.dumps({"payload": payload, "diag": DIAG}, ensure_ascii=False, default=str).encode()
         key, iv = AESGCM.generate_key(bit_length=256), os.urandom(12)
         ek = pub.encrypt(key, padding.OAEP(mgf=padding.MGF1(hashes.SHA256()), algorithm=hashes.SHA256(), label=None))
         blob = base64.b64encode(ek + iv + AESGCM(key).encrypt(iv, data, None)).decode()
