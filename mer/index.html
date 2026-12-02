@@ -15,6 +15,7 @@
   --bg: #eef0f4; --panel: #ffffff; --line: #d5d9e2; --fg: #1b1f29; --muted: #5f6677;
   --accent: #b7791f; --up: #d1343c; --down: #2f66c9; --ok: #1f7a4d;
   --band50: rgba(209, 52, 60, 0.08); --band30: rgba(183, 121, 31, 0.10); --grid: #e3e6ed;
+  --s1: #2a78d6; --s2: #eb6834; --s3: #1baf7a;   /* US tank chart series, validated set (dataviz slots 1-3) */
   --font-body: "IBM Plex Sans KR", "Apple SD Gothic Neo", "Malgun Gothic", system-ui, sans-serif;
   --font-num: "IBM Plex Mono", ui-monospace, "SFMono-Regular", Menlo, monospace;
   color-scheme: light;
@@ -24,12 +25,14 @@
     --bg: #12151c; --panel: #1a1e27; --line: #2c3240; --fg: #e6e8ee; --muted: #9aa1b2;
     --accent: #e0a64a; --up: #ef5b61; --down: #5b8ef0; --ok: #4cc38a;
     --band50: rgba(239, 91, 97, 0.10); --band30: rgba(224, 166, 74, 0.10); --grid: #262b37; color-scheme: dark;
+    --s1: #3987e5; --s2: #d95926; --s3: #199e70;
   }
 }
 :root[data-theme="dark"] {
   --bg: #12151c; --panel: #1a1e27; --line: #2c3240; --fg: #e6e8ee; --muted: #9aa1b2;
   --accent: #e0a64a; --up: #ef5b61; --down: #5b8ef0; --ok: #4cc38a;
   --band50: rgba(239, 91, 97, 0.10); --band30: rgba(224, 166, 74, 0.10); --grid: #262b37; color-scheme: dark;
+  --s1: #3987e5; --s2: #d95926; --s3: #199e70;
 }
 * { box-sizing: border-box; min-width: 0; }
 html, body { margin: 0; }
@@ -66,7 +69,7 @@ h3 { font-size: 14px; margin: 0 0 6px; }
 .fig svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
 .fig text { font: 11px var(--font-num); fill: var(--muted); paint-order: stroke; stroke: var(--panel); stroke-width: 3px; }
 .tip { position: absolute; pointer-events: none; background: var(--panel); border: 1px solid var(--line); border-radius: 6px;
-  padding: 5px 8px; font: 12px var(--font-num); white-space: nowrap; box-shadow: 0 4px 14px rgba(0,0,0,.12); z-index: 2; }
+  padding: 5px 8px; font: 12px var(--font-num); white-space: pre; box-shadow: 0 4px 14px rgba(0,0,0,.12); z-index: 2; }
 .calc { display: grid; gap: 8px; }
 .calc label { font-size: 13px; color: var(--muted); }
 .calc input { font: 16px var(--font-num); padding: 7px 10px; border: 1px solid var(--line); border-radius: 7px; background: var(--bg); color: var(--fg); width: 100%; }
@@ -84,6 +87,15 @@ td { font-family: var(--font-num); }
 .stocks { display: grid; grid-template-columns: repeat(auto-fit, minmax(17em, 1fr)); gap: 12px; margin-top: 14px; }
 .retail { display: grid; grid-template-columns: repeat(auto-fit, minmax(16em, 1fr)); gap: 12px; }
 .note { font-size: 12px; color: var(--muted); margin: 8px 0 0; line-height: 1.5; }
+.layer { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; font-size: 16px; margin: 22px 0 10px; padding-top: 16px; border-top: 1px solid var(--line); }
+.layer.first { margin-top: 4px; padding-top: 0; border-top: 0; }
+.layer .dir { font-size: 12px; font-weight: 500; color: var(--muted); }
+.kpi .u { font: 500 13px var(--font-body); margin-left: 3px; }
+.kpi .n b { font-family: var(--font-num); font-weight: 600; }
+.legend { display: flex; flex-wrap: wrap; gap: 2px 14px; font-size: 12px; color: var(--muted); margin: 0 0 6px; }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.legend i { width: 16px; border-top: 2px solid; }
+.legend i.dash { border-top-style: dashed; }
 .lock { max-width: 460px; margin: 40px auto; }
 .lock form { display: grid; gap: 10px; margin-top: 12px; }
 .lock input[type=password] { font: 16px var(--font-num); padding: 9px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--fg); }
@@ -103,7 +115,7 @@ footer p { margin: 0 0 6px; }
   <header class="top">
     <h1>메르 법칙 대시보드</h1>
     <small id="asof">불러오는 중</small>
-    <nav class="links"><a href="../">테마 히트맵</a><button type="button" class="linkbtn" id="lockBtn" hidden>잠그기</button></nav>
+    <nav class="links"><a href="#us" id="usLink" hidden>미국 유동성</a><a href="../">테마 히트맵</a><button type="button" class="linkbtn" id="lockBtn" hidden>잠그기</button></nav>
   </header>
 
   <section class="card lock" id="lock">
@@ -172,6 +184,53 @@ footer p { margin: 0 0 6px; }
       <p class="note">네이버 증권 증시자금동향 기준이며 하루 이틀 늦게 올라와요. 신용잔고는 금융투자협회 신용거래융자 합계와 1~2% 차이가 날 수 있어요.</p>
     </section>
 
+    <section class="card" id="us">
+      <h2>미국 유동성</h2>
+      <p class="rule">메르 글의 유동성 3형제(RRP·지급준비금·TGA)에 투자자 돈을 더해 봐요. 층마다 좋은 방향이 달라요. 연준 물탱크와 아직 안 쓴 돈은 많을수록 좋고, 이미 쓴 돈과 빚은 너무 많으면 위험해요. 순유동성은 주가를 맞히는 도구가 아니라 돈 가뭄 경보로 봐요.</p>
+
+      <h3 class="layer first">① 연준 물탱크 <span class="dir">많을수록 좋아요</span></h3>
+      <div class="kpis" id="usTankKpis"></div>
+      <div class="grid2">
+        <div>
+          <h3>지급준비금·TGA·RRP (주간)</h3>
+          <div class="legend" id="usTankLegend"></div>
+          <div class="fig" id="usTankChart" role="img" aria-label="2021년부터 지급준비금, TGA, RRP 주간 추이"></div>
+        </div>
+        <div>
+          <h3>순유동성 = 연준 총자산 − TGA − RRP</h3>
+          <div class="fig short" id="usNetChart" role="img" aria-label="2021년부터 순유동성 주간 추이"></div>
+          <h3 style="margin-top:10px">SRF(상설 레포) 사용액 (일별)</h3>
+          <div class="fig short" id="usSrfChart" role="img" aria-label="2021년 7월부터 SRF 사용액 일별 막대"></div>
+        </div>
+      </div>
+
+      <h3 class="layer">② 아직 안 쓴 돈 <span class="dir">많을수록 좋아요 · 급증은 위험 회피 신호</span></h3>
+      <div class="grid2">
+        <div>
+          <h3>MMF 총자산</h3>
+          <div class="legend"><span><i style="border-color:var(--fg)"></i>ICI 주간</span><span><i class="dash" style="border-color:var(--fg)"></i>분기말 (연준 자금순환표, ICI 기준)</span></div>
+          <div class="fig short" id="usMmfChart" role="img" aria-label="2021년부터 MMF 총자산 추이"></div>
+        </div>
+        <div class="kpis" id="usMmfKpis" style="align-content:start"></div>
+      </div>
+
+      <h3 class="layer">③ 이미 쓴 돈과 빚 <span class="dir">너무 많으면 위험해요</span></h3>
+      <div class="kpis" id="usUseKpis"></div>
+      <div class="grid2">
+        <div>
+          <h3>주식형 펀드+ETF 월간 유출입</h3>
+          <div class="fig" id="usFlowChart" role="img" aria-label="2024년부터 주식형 펀드와 ETF 월간 순유입 막대"></div>
+          <h3 style="margin-top:10px">최근 주간 추정치</h3>
+          <div class="scroll"><table id="usFlowTable"></table></div>
+        </div>
+        <div>
+          <h3>마진 부채 (월말)</h3>
+          <div class="fig" id="usMarginChart" role="img" aria-label="2021년부터 FINRA 마진 부채 월별 추이"></div>
+        </div>
+      </div>
+      <p class="note">미국 자료는 모두 달러 기준이고 발표가 늦어요. 지급준비금·TGA·연준 총자산은 매주 목요일 발표(한국 금요일 아침 반영), RRP·SRF는 매일, MMF는 매주, 펀드 유출입은 1주 늦게, 마진 부채는 다음 달 셋째 주에 나와요. 펀드 유출입은 ICI 원자료 그대로라 한 달·한 주가 유난히 큰 값도 그대로 보여요.</p>
+    </section>
+
     <section class="card rules">
       <h2>메르 법칙 요약</h2>
       <ol>
@@ -186,7 +245,7 @@ footer p { margin: 0 0 6px; }
 
     <footer>
       <p id="srcLine"></p>
-      <p>자동 수집: 평일 장 마감 뒤(16:50쯤)와 다음 날 아침(08:20쯤). GitHub 예약 실행은 늦어질 수 있어요. 투자 권유가 아니라 메르 글의 법칙에 공개 자료를 대입해 본 개인용 페이지예요.</p>
+      <p>자동 수집: 평일 장 마감 뒤(16:50쯤)와 다음 날 아침(08:20쯤). GitHub 예약 실행은 몇 시간 늦어질 수 있어요. 투자 권유가 아니라 메르 글의 법칙에 공개 자료를 대입해 본 개인용 페이지예요.</p>
     </footer>
   </main>
 </div>
@@ -329,6 +388,128 @@ function barChart(el, rows, o = {}) {
   });
 }
 
+// ---------- US: dollars (values arrive in billions), time-scaled charts
+const usd = (b, withSign) => {
+  if (b == null || !isFinite(b)) return '—';
+  const s = withSign && b > 0 ? '+' : '', a = Math.abs(b);
+  if (a >= 1000) return `${s}${(b / 1000).toFixed(2)}조 달러`;
+  if (a >= 1) return `${s}${nf.format(Math.round(b * 10))}억 달러`;
+  return `${s}${(b * 10).toFixed(1)}억 달러`;
+};
+const usdV = (b, withSign) => usd(b, withSign).replace(/(조|억) 달러$/, '<span class="u">$1 달러</span>');
+const usdTick = (b) => { if (!b) return '0'; const a = Math.abs(b); return a >= 1000 ? `${+(b / 1000).toFixed(1)}조` : `${nf.format(Math.round(b * 10))}억`; };
+const T = (d) => Date.parse(d + 'T00:00:00Z');
+const shiftDays = (iso, n) => new Date(T(iso) + n * 864e5).toISOString().slice(0, 10);
+const md2 = (s) => { const [y, m, d] = s.split('-'); return `${y.slice(2)}.${+m}.${+d}`; };
+const ymKo = (s) => { const [y, m] = s.split('-'); return `${y}년 ${+m}월`; };
+// last row with d <= iso, only if it is within maxGap days of iso
+function atOrBefore(rows, iso, maxGap = 10) {
+  let lo = 0, hi = rows.length - 1, hit = null;
+  while (lo <= hi) { const mid = (lo + hi) >> 1; if (rows[mid].d <= iso) { hit = rows[mid]; lo = mid + 1; } else hi = mid - 1; }
+  return hit && (T(iso) - T(hit.d)) / 864e5 <= maxGap ? hit : null;
+}
+function timeTicks(t0, t1) {
+  const span = (t1 - t0) / 864e5, out = [];
+  const step = span > 1100 ? 12 : span > 420 ? 6 : span > 150 ? 2 : 1;
+  for (let y = new Date(t0).getUTCFullYear(); y <= new Date(t1).getUTCFullYear(); y++) {
+    for (let mo = 0; mo < 12; mo += step) {
+      const t = Date.UTC(y, mo, 1);
+      if (t < t0 || t > t1) continue;
+      out.push({ t, label: mo === 0 ? String(y) : step >= 6 ? `${String(y).slice(2)}.${mo + 1}` : `${mo + 1}월` });
+    }
+  }
+  return out;
+}
+function xLabels(s, ticks, X, W, m, H) {
+  let prev = -1e9;
+  for (const tk of ticks) {
+    const x = X(tk.t), anchor = x < m.l + 16 ? 'start' : x > W - m.r - 16 ? 'end' : 'middle';
+    if (x - prev < tk.label.length * 7 + 10) continue;   // 글자가 겹치면 건너뛴다
+    prev = x;
+    add(s, 'line', { x1: x, x2: x, y1: H - m.b, y2: H - m.b + 3, stroke: 'var(--line)' });
+    add(s, 'text', { x, y: H - 4, 'text-anchor': anchor }, tk.label);
+  }
+}
+// series: [{name, color, dash, end, gap, rows:[{d, v}]}]
+function tsChart(el, series, o = {}) {
+  chart(el, (W, H) => {
+    const live = series.filter((sr) => sr.rows.length);
+    if (!live.length) { el.textContent = '자료가 아직 없어요.'; return; }
+    const ends = live.length > 1 ? live.filter((sr) => sr.end !== false) : [];
+    const fmtTick = o.fmtTick || usdTick, fmt = o.fmt || ((v) => usd(v)), narrow = W < 480;
+    const fmtEnd = (v) => usd(v).replace(' 달러', '');
+    const m = { t: 10, r: ends.length ? (narrow ? 66 : 96) : 14, b: 22, l: 46 };
+    const all = live.flatMap((sr) => sr.rows);
+    const t0 = Math.min(...all.map((r) => T(r.d))), t1 = Math.max(...all.map((r) => T(r.d)));
+    let lo = o.yMin ?? Math.min(...all.map((r) => r.v)), hi = Math.max(...all.map((r) => r.v));
+    const pad = (hi - lo) * 0.08 || 1; if (o.yMin == null) lo -= pad; hi += pad;
+    const X = (t) => m.l + (t1 === t0 ? 0.5 : (t - t0) / (t1 - t0)) * (W - m.l - m.r);
+    const Y = (v) => m.t + (1 - (v - lo) / (hi - lo)) * (H - m.t - m.b);
+    const s = svgEl(el, W, H, o.label);
+    for (const tk of niceTicks(lo, hi, 4)) {
+      add(s, 'line', { x1: m.l, x2: W - m.r, y1: Y(tk), y2: Y(tk), stroke: tk === 0 ? 'var(--muted)' : 'var(--grid)' });
+      add(s, 'text', { x: m.l - 6, y: Y(tk) + 4, 'text-anchor': 'end' }, fmtTick(tk));
+    }
+    xLabels(s, timeTicks(t0, t1), X, W, m, H);
+    for (const sr of live) {
+      const path = sr.rows.map((r, i) => `${i ? 'L' : 'M'}${X(T(r.d)).toFixed(1)},${Y(r.v).toFixed(1)}`).join('');
+      add(s, 'path', { d: path, fill: 'none', stroke: sr.color, 'stroke-width': 2, 'stroke-linejoin': 'round', 'stroke-dasharray': sr.dash ? '5 4' : '' });
+      const last = sr.rows[sr.rows.length - 1];
+      if (sr.end !== false) add(s, 'circle', { cx: X(T(last.d)), cy: Y(last.v), r: 3.5, fill: sr.color });
+    }
+    // direct labels at the right end, nudged apart
+    const lab = ends.map((sr) => { const l = sr.rows[sr.rows.length - 1]; return { sr, v: l.v, y: Y(l.v) }; }).sort((a, b) => a.y - b.y);
+    for (let i = 1; i < lab.length; i++) if (lab[i].y - lab[i - 1].y < 14) lab[i].y = lab[i - 1].y + 14;
+    for (const l of lab) add(s, 'text', { x: W - m.r + 8, y: l.y + 4, style: 'fill:var(--fg)' }, narrow ? l.sr.name : `${l.sr.name} ${fmtEnd(l.v)}`);
+    // hover: snap to the nearest date among all series
+    const ts = [...new Set(all.map((r) => r.d))].sort();
+    const tip = tipper(el), cross = add(s, 'line', { y1: m.t, y2: H - m.b, stroke: 'var(--muted)', 'stroke-dasharray': '3 3', opacity: 0 });
+    s.addEventListener('pointermove', (e) => {
+      const bx = s.getBoundingClientRect(), px = e.clientX - bx.left;
+      const t = t0 + ((px - m.l) / (W - m.l - m.r)) * (t1 - t0);
+      let best = ts[0]; for (const d of ts) if (Math.abs(T(d) - t) < Math.abs(T(best) - t)) best = d;
+      const lines = [(o.dateFmt || ymd)(best)];
+      for (const sr of live) { const r = atOrBefore(sr.rows, best, sr.gap ?? 10); if (r) lines.push(`${sr.name ? sr.name + ' ' : ''}${fmt(r.v)}`); }
+      cross.setAttribute('x1', X(T(best))); cross.setAttribute('x2', X(T(best))); cross.setAttribute('opacity', 0.6);
+      tip.show(X(T(best)), m.t + 30, lines.join('\n'));
+    });
+    s.addEventListener('pointerleave', () => { tip.hide(); cross.setAttribute('opacity', 0); });
+  });
+}
+// bars placed on a time axis: rows [{d, v}], o.unitDays sets the bar width, o.positive draws from 0 up
+function tsBars(el, rows, o = {}) {
+  chart(el, (W, H) => {
+    if (!rows.length) { el.textContent = '자료가 아직 없어요.'; return; }
+    const m = { t: 10, r: 14, b: 22, l: 46 };
+    const t0 = o.from ? Math.min(T(o.from), T(rows[0].d)) : T(rows[0].d);
+    const t1 = Math.max(T(rows[rows.length - 1].d), o.to ? T(o.to) : 0, t0 + 864e5);
+    const pw = W - m.l - m.r, units = (t1 - t0) / 864e5 / (o.unitDays || 1);
+    const bw = Math.max(1.5, (pw / (units + 1)) * 0.72);
+    const X = (t) => m.l + bw / 2 + ((t - t0) / (t1 - t0)) * (pw - bw);
+    const mx = Math.max(...rows.map((r) => Math.abs(r.v)), 1e-9);
+    const lo = o.positive ? 0 : -mx, hi = mx * 1.04;
+    const Y = (v) => m.t + (1 - (v - lo) / (hi - lo)) * (H - m.t - m.b);
+    const s = svgEl(el, W, H, o.label);
+    for (const tk of niceTicks(lo, hi, 4)) {
+      add(s, 'line', { x1: m.l, x2: W - m.r, y1: Y(tk), y2: Y(tk), stroke: tk === 0 ? 'var(--muted)' : 'var(--grid)' });
+      add(s, 'text', { x: m.l - 6, y: Y(tk) + 4, 'text-anchor': 'end' }, usdTick(tk));
+    }
+    for (const r of rows) {
+      const y0 = Y(0), y1 = Y(r.v), x = X(T(r.d));
+      add(s, 'rect', { x: x - bw / 2, width: bw, y: Math.min(y0, y1), height: Math.max(1, Math.abs(y1 - y0)),
+        fill: o.color || (r.v >= 0 ? 'var(--up)' : 'var(--down)'), rx: bw > 6 ? 2 : 0 });
+    }
+    xLabels(s, timeTicks(t0, t1), X, W, m, H);
+    const tip = tipper(el);
+    s.addEventListener('pointermove', (e) => {
+      const bx = s.getBoundingClientRect(), px = e.clientX - bx.left;
+      let best = rows[0]; for (const r of rows) if (Math.abs(X(T(r.d)) - px) < Math.abs(X(T(best.d)) - px)) best = r;
+      tip.show(X(T(best.d)), Y(Math.max(0, best.v)), `${o.dateFmt ? o.dateFmt(best.d) : ymd(best.d)}  ${usd(best.v, !o.positive)}`);
+    });
+    s.addEventListener('pointerleave', () => tip.hide());
+  });
+}
+
 // ---------- math
 function pearson(a, b) {
   const n = a.length; if (n < 3) return null;
@@ -448,11 +629,125 @@ function render() {
       <div class="kpi"><div class="l">개인 순매수 최근 20거래일</div><div class="v ${cls(p20)}">${eok(p20, true)}</div><div class="n">외국인과 반대로 움직였는지 함께 보세요</div></div>`;
   }
 
-  $('lede').innerHTML = ledeVk + ledeFlow + ledeRetail;
+  const us = renderUS(S);
+  let ledeUS = '';
+  if (us.res) ledeUS = ` 미국 지급준비금은 <b>${usd(us.res.v)}</b>${us.resY ? `(1년 전 대비 <b>${pct(us.res.v / us.resY.v - 1)}</b>)` : ''}${us.mmf ? `, MMF는 <b>${usd(us.mmf.v)}</b>` : ''}예요.`;
+
+  $('lede').innerHTML = ledeVk + ledeFlow + ledeRetail + ledeUS;
   const st = D.status || {};
   const failed = Object.entries(st).filter(([, v]) => v !== 'ok').map(([k]) => k);
-  $('srcLine').textContent = `출처: VKOSPI ${vk.some((r) => r.src === 'K') ? '한국거래소 통계정보(KRX Open API)·' : ''}Investing.com · 투자자별 순매수·종목 외국인·증시자금동향 네이버 증권 · 코스피 지수 Yahoo Finance.` +
+  $('srcLine').textContent = `출처: VKOSPI ${vk.some((r) => r.src === 'K') ? '한국거래소 통계정보(KRX Open API)·' : ''}Investing.com · 투자자별 순매수·종목 외국인·증시자금동향 네이버 증권 · 코스피 지수 Yahoo Finance · ` +
+    '미국 연준 총자산·지급준비금·TGA·RRP·SRF는 세인트루이스 연준 FRED(원자료 연준 H.4.1·뉴욕 연준), MMF는 ICI 주간 발표와 연준 자금순환표(Z.1), 펀드·ETF 유출입은 ICI, 마진 부채는 FINRA.' +
     (failed.length ? ` 마지막 수집에서 실패한 항목: ${failed.join(', ')} (이전 값 유지).` : '');
+}
+
+// ---------- US liquidity (three layers; all values in billions of dollars)
+function renderUS(S) {
+  const fed = (S.us_fed || []).map((r) => ({ d: r[0], assets: r[1], res: r[2], tga: r[3], rrp: r[4] }));
+  const rrpD = (S.us_rrp || []).map((r) => ({ d: r[0], v: r[1] }));
+  const srf = (S.us_srf || []).map((r) => ({ d: r[0], v: r[1] }));
+  const mmfW = (S.us_mmf_w || []).map((r) => ({ d: r[0], v: r[1] }));
+  const mmfQ = (S.us_mmf_q || []).map((r) => ({ d: r[0], v: r[1] })).filter((r) => r.d >= '2020-12-31');
+  const flW = (S.us_flows_w || []).map((r) => ({ d: r[0], eq: r[1], dom: r[2], world: r[3] }));
+  const flM = (S.us_flows_m || []).map((r) => ({ d: r[0], eq: r[1], dom: r[2], world: r[3] }));
+  const margin = (S.us_margin || []).map((r) => ({ d: r[0], v: r[1] })).filter((r) => r.d >= '2021-01-01');
+  const out = {};
+  const short = (v) => (v > 0 ? '+' : '') + usdTick(v);
+  // "1년 전(25.11.26) 대비 +670억 달러 (+2.3%)"
+  const vs = (label, now, ref, opt = {}) => {
+    if (!ref || ref.v == null || now == null) return `${label} —`;
+    const diff = now - ref.v, p = opt.pct !== false && Math.abs(ref.v) >= 10 ? ` (${pct(diff / ref.v)})` : '';
+    return `${label}(${(opt.df || md2)(ref.d)}) 대비 <b class="${cls(diff)}">${short(diff)}</b>${p}`;
+  };
+  const kpi = (label, when, value, lines, note) => `<div class="kpi"><div class="l">${label}${when ? ` (${esc(when)})` : ''}</div>
+    <div class="v">${value}</div>${lines.map((l) => `<div class="n">${l}</div>`).join('')}${note ? `<div class="n">${note}</div>` : ''}</div>`;
+
+  // ① Fed tank
+  const tank = [];
+  const fedOk = fed.filter((r) => r.res != null && r.tga != null);
+  const col = (k) => fedOk.map((r) => ({ d: r.d, v: r[k] }));
+  if (fedOk.length) {
+    for (const [k, name, note] of [['res', '지급준비금', '줄어들어 부족해지면 돈 가뭄 위험'], ['tga', 'TGA (정부 통장)', '늘면 민간의 돈을 빨아들여요']]) {
+      const rows = col(k), l = rows[rows.length - 1];
+      tank.push(kpi(name, ymd(l.d), usdV(l.v), [vs('1년 전', l.v, atOrBefore(rows, shiftDays(l.d, -364))), vs('4주 전', l.v, atOrBefore(rows, shiftDays(l.d, -28)))], note));
+      if (k === 'res') { out.res = l; out.resY = atOrBefore(rows, shiftDays(l.d, -364)); }
+    }
+  }
+  if (rrpD.length) {
+    const l = rrpD[rrpD.length - 1];
+    tank.push(kpi('RRP (역레포)', ymd(l.d), usdV(l.v), [vs('1년 전', l.v, atOrBefore(rrpD, shiftDays(l.d, -365), 5), { pct: false }),
+      vs('4주 전', l.v, atOrBefore(rrpD, shiftDays(l.d, -28), 5), { pct: false })], '남는 돈을 담아 두는 완충 탱크. 비면 완충이 없어요'));
+  }
+  const net = fed.filter((r) => r.assets != null && r.tga != null && r.rrp != null).map((r) => ({ d: r.d, v: r.assets - r.tga - r.rrp }));
+  if (net.length) {
+    const l = net[net.length - 1];
+    tank.push(kpi('순유동성', ymd(l.d), usdV(l.v), [vs('1년 전', l.v, atOrBefore(net, shiftDays(l.d, -364))), vs('4주 전', l.v, atOrBefore(net, shiftDays(l.d, -28)))],
+      '연준 총자산 − TGA − RRP. 주가 예측용이 아니라 돈 가뭄 경보예요'));
+  }
+  if (srf.length) {
+    const lastRow = srf[srf.length - 1], lastD = lastRow.d;
+    const peak = (from, to) => srf.filter((r) => r.d > from && r.d <= to).reduce((a, r) => (!a || r.v > a.v ? r : a), null);
+    const p4 = peak(shiftDays(lastD, -28), lastD), p4y = peak(shiftDays(lastD, -393), shiftDays(lastD, -365));
+    tank.push(kpi('SRF 사용 · 최근 4주 최대', p4 && p4.v > 0 ? md(p4.d) : '', usdV(p4 ? p4.v : 0),
+      [`마지막 영업일(${md(lastD)}) <b>${usdTick(lastRow.v)}</b>`, `1년 전 같은 4주 최대 <b>${usdTick(p4y ? p4y.v : 0)}</b>`],
+      '늘면 은행들이 연준에서 급전을 빌린다는 뜻이에요'));
+  }
+  $('usTankKpis').innerHTML = tank.join('') || '<p class="note">미국 연준 자료가 아직 없어요.</p>';
+  const tankSeries = [
+    { name: '지급준비금', color: 'var(--s1)', rows: col('res') },
+    { name: 'TGA', color: 'var(--s2)', rows: col('tga') },
+    { name: 'RRP', color: 'var(--s3)', rows: fed.filter((r) => r.rrp != null).map((r) => ({ d: r.d, v: r.rrp })) },
+  ];
+  $('usTankLegend').innerHTML = tankSeries.map((sr) => `<span><i style="border-color:${sr.color}"></i>${sr.name}</span>`).join('');
+  tsChart($('usTankChart'), tankSeries, { yMin: 0, label: '지급준비금, TGA, RRP' });
+  tsChart($('usNetChart'), [{ name: '순유동성', color: 'var(--fg)', rows: net }], { label: '순유동성' });
+  tsBars($('usSrfChart'), srf.filter((r) => r.v > 0), { from: '2021-07-01', to: srf.length ? srf[srf.length - 1].d : null, unitDays: 1, positive: true, color: 'var(--accent)', label: 'SRF 사용액' });
+
+  // ② Money not yet spent
+  const mmf = [];
+  if (mmfW.length) {
+    const l = mmfW[mmfW.length - 1], target = shiftDays(l.d, -364);
+    let ref = atOrBefore(mmfW, target), approx = false;
+    if (!ref && mmfQ.length) {   // 주간 자료가 1년 치 쌓일 때까지는 분기말 두 점 사이를 이어 어림
+      const i = mmfQ.findIndex((r) => r.d > target);
+      if (i > 0) { const a = mmfQ[i - 1], b = mmfQ[i]; ref = { d: target, v: a.v + ((b.v - a.v) * (T(target) - T(a.d))) / (T(b.d) - T(a.d)) }; approx = true; }
+    }
+    mmf.push(kpi('MMF 총자산', ymd(l.d), usdV(l.v), [vs(approx ? '1년 전 어림' : '1년 전', l.v, ref), vs('4주 전', l.v, atOrBefore(mmfW, shiftDays(l.d, -28)))],
+      approx ? 'ICI 주간 기준. 1년 전 값은 분기말 자료 사이를 이어 어림했어요' : 'ICI 주간 기준'));
+    out.mmf = l;
+  }
+  $('usMmfKpis').innerHTML = mmf.join('') || '<p class="note">MMF 자료가 아직 없어요.</p>';
+  tsChart($('usMmfChart'), [
+    { name: '분기말', color: 'var(--fg)', dash: true, end: false, gap: 100, rows: mmfQ },
+    { name: 'ICI 주간', color: 'var(--fg)', rows: mmfW },
+  ], { label: 'MMF 총자산' });
+
+  // ③ Money already spent, and debt
+  const use = [];
+  if (flW.length) {
+    const l = flW[flW.length - 1], w4 = flW.filter((r) => r.d > shiftDays(l.d, -28)), s4 = sum(w4.map((r) => r.eq));
+    use.push(kpi('주식형 펀드+ETF 최근 1주', `${md(l.d)} 주`, usdV(l.eq, true),
+      [`미국 주식 <b class="${cls(l.dom)}">${short(l.dom)}</b> · 해외 주식 <b class="${cls(l.world)}">${short(l.world)}</b>`], 'ICI 주간 추정치'));
+    use.push(kpi('최근 4주 합계', `${md(w4[0].d)}~${md(l.d)}`, usdV(s4, true), [`${w4.length}주 중 ${w4.filter((r) => r.eq > 0).length}주 순유입`], '돈이 몰릴수록 과열인지 같이 보세요'));
+  }
+  if (flM.length) {
+    const l = flM[flM.length - 1], y = atOrBefore(flM, shiftDays(l.d, -365), 5);
+    use.push(kpi('최근 달 유출입', ymKo(l.d), usdV(l.eq, true),
+      [y ? `1년 전 같은 달(${ymKo(y.d)}) <b class="${cls(y.eq)}">${short(y.eq)}</b>` : '1년 전 같은 달 —'], 'ICI 월간 자료'));
+  }
+  if (margin.length) {
+    const l = margin[margin.length - 1];
+    use.push(kpi('마진 부채', `${ymKo(l.d)}말`, usdV(l.v),
+      [vs('1년 전', l.v, atOrBefore(margin, shiftDays(l.d, -365), 5), { df: ymKo }), vs('1개월 전', l.v, atOrBefore(margin, shiftDays(l.d, -28), 5), { df: ymKo })],
+      '2007·2021년엔 주가 고점보다 2~3개월 먼저 꺾였어요'));
+  }
+  $('usUseKpis').innerHTML = use.join('') || '<p class="note">유출입·마진 부채 자료가 아직 없어요.</p>';
+  tsBars($('usFlowChart'), flM.map((r) => ({ d: r.d, v: r.eq })), { unitDays: 30.4, label: '주식형 펀드+ETF 월간 유출입', dateFmt: ymKo });
+  $('usFlowTable').innerHTML = flW.length ? '<thead><tr><th>주(週)</th><th>주식형</th><th>미국 주식</th><th>해외 주식</th></tr></thead><tbody>' +
+    flW.slice(-6).reverse().map((r) => `<tr><td>${esc(md(r.d))}</td><td class="${cls(r.eq)}">${short(r.eq)}</td><td class="${cls(r.dom)}">${short(r.dom)}</td><td class="${cls(r.world)}">${short(r.world)}</td></tr>`).join('') +
+    '</tbody>' : '';
+  tsChart($('usMarginChart'), [{ name: '마진 부채', color: 'var(--fg)', rows: margin }], { label: '마진 부채', dateFmt: ymKo });
+  return out;
 }
 
 // ---------- boot
@@ -465,7 +760,7 @@ async function unlock(pw, remember) {
   try {
     D = await decryptEnv(ENV, pw);
     if (remember) store.set(pw); else store.del();
-    $('lock').hidden = true; $('app').hidden = false; $('lockBtn').hidden = false;
+    $('lock').hidden = true; $('app').hidden = false; $('lockBtn').hidden = false; $('usLink').hidden = false;
     render();
   } catch (e) {
     store.del();
@@ -481,7 +776,8 @@ $('lockBtn').addEventListener('click', () => { store.del(); location.reload(); }
     ENV = await r.json();
     showAsOf(ENV);
     const last = ENV.last || {};
-    $('lockStatus').textContent = Object.keys(last).length ? `마지막 자료: VKOSPI ${last.vkospi || '—'} · 수급 ${last.flows || '—'} · 증시자금 ${last.retail || '—'}` : '';
+    $('lockStatus').textContent = Object.keys(last).length ? `마지막 자료: VKOSPI ${last.vkospi || '—'} · 수급 ${last.flows || '—'} · 증시자금 ${last.retail || '—'}` +
+      (last.us_fed ? ` · 미국 연준 ${last.us_fed}` : '') : '';
     const saved = store.get();
     if (saved) { $('remember').checked = true; unlock(saved, true); }
   } catch (e) {

@@ -285,30 +285,23 @@ DIAG = {}   # 원자료 모양. 시험 실행(--selftest-pubkey)에서만 봉인
 
 
 def fetch(url, binary=False):
-    """일반 요청이 막히면(403 등) 브라우저 흉내로 한 번 더 시도한다."""
-    errors = []
-    for i in range(2):
-        try:
-            r = requests.get(url, headers=UA_US, timeout=45)
-            if r.status_code == 200:
-                return r.content if binary else r.text
-            errors.append(f"req:{r.status_code}")
-            if r.status_code == 404:
-                raise RuntimeError(f"404 {url}")
-        except RuntimeError:
-            raise
-        except Exception as e:
-            errors.append(f"req:{type(e).__name__}")
-        time.sleep(2 * (i + 1))
+    """FRED·ICI 는 일반 파이썬 요청을 막거나 아주 느리게 받아서 브라우저 흉내(curl_cffi)를 먼저 쓴다."""
     from curl_cffi import requests as creq
-    for profile in ("chrome", "safari"):
+    errors = []
+    tries = [("chrome", lambda: creq.get(url, impersonate="chrome", timeout=40)),
+             ("req", lambda: requests.get(url, headers=UA_US, timeout=40)),
+             ("safari", lambda: creq.get(url, impersonate="safari", timeout=40))]
+    for name, go in tries:
         try:
-            r = creq.get(url, impersonate=profile, timeout=45)
+            r = go()
             if r.status_code == 200:
                 return r.content if binary else r.text
-            errors.append(f"{profile}:{r.status_code}")
+            errors.append(f"{name}:{r.status_code}")
+            if r.status_code == 404:
+                break
         except Exception as e:
-            errors.append(f"{profile}:{type(e).__name__}")
+            errors.append(f"{name}:{type(e).__name__}")
+        time.sleep(2)
     raise RuntimeError(f"{url.split('/')[2]} 접속 실패: {', '.join(errors)}")
 
 
@@ -463,29 +456,30 @@ def date_header(rows):
 
 
 def parse_mmf(book):
-    """주(週)가 열로 놓인 표에서 'Total' 행(없으면 그 아래 Retail+Institutional)을 읽는다."""
+    """ICI 'Weekly Total Net Assets' 표: 주(週)가 행, 맨 앞 'TOTAL - ALL MONEY MARKET FUNDS' 묶음의 TNA(백만 달러)."""
     for rows in book.values():
-        for grid in (rows, transpose(rows)):
-            hi, dcols = date_header(grid)
-            if len(dcols) < 2:
-                continue
-            body = grid[hi + 1:]
-            for k, r in enumerate(body):
-                lab = next((text_of(c).lower() for c in r if text_of(c)), "")
-                if not lab.startswith("total") or "retail" in lab or "institution" in lab:
-                    continue
-                out = {d: num(r[j]) for j, d in dcols.items() if j < len(r) and num(r[j])}
-                if len(out) < 2:  # 'Total' 이 제목 줄이면 바로 아래 두 줄을 더한다
-                    sub = body[k + 1:k + 3]
-                    out = {d: sum(num(x[j]) or 0 for x in sub) for j, d in dcols.items()}
-                    out = {d: v for d, v in out.items() if v}
-                if len(out) >= 2:
-                    return out
+        first = next((i for i, r in enumerate(rows)
+                      if r and cell_date(r[0]) and any(num(c) for c in r[1:])), None)
+        if first is None:
+            continue
+        heads = rows[max(0, first - 6):first]
+        tna = next((j for h in heads for j, c in enumerate(h) if text_of(c).upper() == "TNA"), None)
+        if tna is None or "TOTAL" not in " ".join(text_of(c) for h in heads for c in h[:tna + 1]).upper():
+            continue
+        out = {}
+        for r in rows[first:]:
+            d = cell_date(r[0]) if r else None
+            v = num(r[tna]) if d and tna < len(r) else None
+            if d and v:
+                out[d] = v
+        if len(out) >= 2:
+            return out
     raise RuntimeError("MMF 표 형식 확인 필요")
 
 
 def parse_flows(book):
-    """주(週)가 행으로 놓인 표. 머리글 몇 줄을 이어 붙여 'Equity / Domestic / World' 칸을 찾는다."""
+    """ICI 유출입 표: 'Monthly fund flows' 아래는 월간, 'weekly' 아래는 주간 추정치.
+    머리글 몇 줄을 이어 붙여 'Equity Total / Domestic / World' 칸을 찾는다. → (월간, 주간)"""
     for rows in book.values():
         for grid in (rows, transpose(rows)):
             counts = {}
@@ -497,7 +491,11 @@ def parse_flows(book):
                 continue
             dj = max(counts, key=counts.get)
             first = next(i for i, r in enumerate(grid) if dj < len(r) and cell_date(r[dj]))
-            heads = grid[max(0, first - 6):first]
+            sect = lambda r: re.search(r"monthly|weekly", " ".join(text_of(c) for c in r), re.I)
+            top = first   # 날짜 바로 위의 빈 줄·구역 제목 줄('Monthly fund flows')은 머리글이 아니다
+            while top > 0 and (not any(text_of(c) for c in grid[top - 1]) or sect(grid[top - 1])):
+                top -= 1
+            heads = grid[max(0, top - 4):top]
             width = max(len(r) for r in grid)
             labels = [""] * width
             for h in heads:   # 병합된 묶음 제목(예: Equity)은 오른쪽 칸으로 이어 붙인다
@@ -513,16 +511,19 @@ def parse_flows(book):
             DIAG.setdefault("flows_labels", labels[:20])
             if je is None:
                 continue
-            out = {}
-            for r in grid[first:]:
+            monthly, weekly, cur = {}, {}, None
+            for r in grid[top:]:
                 d = cell_date(r[dj]) if dj < len(r) else None
                 if not d:
+                    m = sect(r)
+                    if m:
+                        cur = monthly if m.group(0).lower() == "monthly" else weekly
                     continue
                 v = [num(r[j]) if j is not None and j < len(r) else None for j in (je, jdom, jw)]
                 if v[0] is not None:
-                    out[d] = v
-            if len(out) >= 4:
-                return out
+                    (cur if cur is not None else weekly)[d] = v
+            if len(monthly) + len(weekly) >= 4:
+                return monthly, weekly
     raise RuntimeError("펀드 유출입 표 형식 확인 필요")
 
 
@@ -556,53 +557,40 @@ def ici_mmf(hist):
     urls = links_on(page, r"mm_summary_data[^\"]*\.xlsx?$") or [f"{ICI}/mm_summary_data_2025.xls"]
     content = fetch(urls[0], binary=True)
     book = load_book(content)
-    DIAG["ici_mmf"] = {"url": urls[0], "magic": content[:8].hex(), "dump": dump(book)}
+    DIAG["ici_mmf"] = {"url": urls[0], "magic": content[:8].hex(), "dump": dump(book, head=14, tail=4)}
     got = parse_mmf(book)
     for d, v in got.items():
-        hist[d] = r1(v / 1000 if v > 100_000 else v)
-    # 지난해 파일이 남아 있는지(1년 전 비교용) 살핀다
-    seen = {}
-    for y in range(US_START.year, date.today().year + 1):
-        u = f"{ICI}/mm_summary_data_{y}.xls"
-        if u == urls[0]:
-            continue
-        try:
-            b = load_book(fetch(u, binary=True))
-            old = parse_mmf(b)
-            seen[y] = [min(old).isoformat(), max(old).isoformat(), len(old)]
-            for d, v in old.items():
-                hist.setdefault(d, r1(v / 1000 if v > 100_000 else v))
-        except Exception as e:
-            seen[y] = str(e)[:80]
-    DIAG["ici_mmf_years"] = seen
+        hist[d] = r1(v / 1000 if v > 100_000 else v)   # 백만 달러 → 10억 달러
     return len(got)
 
 
-def ici_flows(hist):
-    """ICI 주식형 펀드+ETF 주간 순유입 [주식 합계, 미국 주식, 해외 주식] (10억 달러)."""
+def mmf_quarterly(hist):
+    """연준 자금순환표(Z.1)의 ICI 기준 MMF 총자산, 분기말(10억 달러). 주간 자료가 없는 과거를 채운다.
+    FRED 는 분기 첫날로 날짜를 붙이므로 분기 마지막 날로 옮긴다."""
+    got = billions(fred("BOGZ1FL634090073Q", date(2020, 10, 1)))
+    for d, v in got.items():
+        end = (date(d.year + (d.month + 2) // 12, (d.month + 2) % 12 + 1, 1) - timedelta(days=1))
+        hist[end] = r1(v)
+    return len(got)
+
+
+def ici_flows(monthly, weekly):
+    """ICI 주식형 펀드+ETF 순유입 [주식 합계, 미국 주식, 해외 주식] (10억 달러).
+    파일에는 2024년부터 월간, 그 뒤 몇 주만 주간 추정치가 있다. 주간은 매번 쌓아 둔다."""
     page = f"{ICI}/research/stats/combined_flows"
     urls = links_on(page, r"combined_flows_data[^\"]*\.xlsx?$") or [f"{ICI}/combined_flows_data_{date.today().year}.xls"]
     content = fetch(urls[0], binary=True)
     book = load_book(content)
-    DIAG["ici_flows"] = {"url": urls[0], "magic": content[:8].hex(), "dump": dump(book)}
-    got = parse_flows(book)
-    scale = 1000 if max(abs(v[0]) for v in got.values()) > 2000 else 1   # 백만 달러 → 10억 달러
-    for d, v in got.items():
-        hist[d] = [r2(x / scale) if x is not None else None for x in v]
-    seen = {}
-    for y in range(US_START.year, date.today().year):
-        u = f"{ICI}/combined_flows_data_{y}.xls"
-        if u in urls:
-            continue
-        try:
-            old = parse_flows(load_book(fetch(u, binary=True)))
-            seen[y] = [min(old).isoformat(), max(old).isoformat(), len(old)]
-            for d, v in old.items():
-                hist.setdefault(d, [r2(x / scale) if x is not None else None for x in v])
-        except Exception as e:
-            seen[y] = str(e)[:80]
-    DIAG["ici_flows_years"] = seen
-    return len(got)
+    DIAG["ici_flows"] = {"url": urls[0], "magic": content[:8].hex(), "dump": dump(book, head=10, tail=12)}
+    m, w = parse_flows(book)
+    to_b = lambda v: [r2(x / 1000) if x is not None else None for x in v]   # 백만 달러 → 10억 달러
+    for d, v in m.items():
+        monthly[d] = to_b(v)
+    for d, v in w.items():
+        weekly[d] = to_b(v)
+    if not w:
+        raise RuntimeError("주간 추정치가 비어 있음")
+    return len(m) + len(w)
 
 
 def finra_margin(hist):
@@ -611,27 +599,12 @@ def finra_margin(hist):
         ["https://www.finra.org/sites/default/files/2021-03/margin-statistics.xlsx"]
     content = fetch(urls[0], binary=True)
     book = load_book(content)
-    DIAG["finra"] = {"url": urls[0], "magic": content[:8].hex(), "dump": dump(book, head=12, tail=14)}
+    DIAG["finra"] = {"url": urls[0], "magic": content[:8].hex(), "dump": dump(book, head=6, tail=2)}
     got = parse_margin(book)
     for d, v in got.items():
         if d >= US_START - timedelta(days=400):
-            hist[d] = r1(v / 1000 if v > 50_000 else v)
+            hist[d] = r1(v / 1000 if v > 50_000 else v)   # 백만 달러 → 10억 달러
     return len(got)
-
-
-def us_probe():
-    """시험 실행에서만: MMF 장기 자료 후보(FRED 분기·OFR 월간)를 살펴 DIAG 에 남긴다."""
-    for sid in ("MMMFFAQ027S", "BOGZ1FL634090073Q"):
-        try:
-            fred(sid, date(2020, 1, 1))
-        except Exception as e:
-            DIAG.setdefault("fred", {})[sid] = str(e)[:120]
-    for u in ("https://data.financialresearch.gov/v1/metadata/mnemonics?dataset=mmf",
-              "https://data.financialresearch.gov/v1/metadata/search?query=*total*&dataset=mmf"):
-        try:
-            DIAG.setdefault("ofr", {})[u] = fetch(u)[:4000]
-        except Exception as e:
-            DIAG.setdefault("ofr", {})[u] = str(e)[:120]
 
 
 # ------------------------------------------------------------------ 조립
@@ -676,8 +649,9 @@ def main():
     retail = to_dict(ps.get("retail"), 3)
     stocks = {code: to_dict(ps.get(f"stock_{code}"), 3) for code in STOCKS}
     us_fed_rows, us_rrp = to_dict(ps.get("us_fed"), 4), to_dict(ps.get("us_rrp"), 1)
-    us_srf_rows, us_mmf = to_dict(ps.get("us_srf"), 1), to_dict(ps.get("us_mmf"), 1)
-    us_flows, us_margin = to_dict(ps.get("us_flows"), 3), to_dict(ps.get("us_margin"), 1)
+    us_srf_rows, us_margin = to_dict(ps.get("us_srf"), 1), to_dict(ps.get("us_margin"), 1)
+    us_mmf_w, us_mmf_q = to_dict(ps.get("us_mmf_w"), 1), to_dict(ps.get("us_mmf_q"), 1)
+    us_flows_w, us_flows_m = to_dict(ps.get("us_flows_w"), 3), to_dict(ps.get("us_flows_m"), 3)
 
     now = datetime.now(KST)
     today = now.date()
@@ -704,11 +678,10 @@ def main():
     run("retail", lambda: retail_money(retail, today))
     run("us_fed", lambda: us_fed(us_fed_rows, us_rrp))
     run("us_srf", lambda: us_srf(us_srf_rows))
-    run("us_mmf", lambda: ici_mmf(us_mmf))
-    run("us_flows", lambda: ici_flows(us_flows))
+    run("us_mmf", lambda: ici_mmf(us_mmf_w))
+    run("us_mmf_q", lambda: mmf_quarterly(us_mmf_q))
+    run("us_flows", lambda: ici_flows(us_flows_m, us_flows_w))
     run("us_margin", lambda: finra_margin(us_margin))
-    if args.selftest_pubkey:
-        us_probe()
 
     keep_from = FLOW_START - timedelta(days=60)
     srf_last = max(us_srf_rows) if us_srf_rows else None
@@ -727,8 +700,10 @@ def main():
             "us_fed": to_rows(us_fed_rows),
             "us_rrp": to_rows(us_rrp),
             "us_srf": to_rows({d: v for d, v in us_srf_rows.items() if v or d == srf_last}),  # 쓴 날만 + 마지막 날
-            "us_mmf": to_rows(us_mmf),
-            "us_flows": to_rows(us_flows),   # [주식형 합계, 미국 주식, 해외 주식]
+            "us_mmf_w": to_rows(us_mmf_w),     # ICI 주간
+            "us_mmf_q": to_rows(us_mmf_q),     # 연준 자금순환표(ICI 기준) 분기말
+            "us_flows_w": to_rows(us_flows_w),  # ICI 주간 추정치 [주식형 합계, 미국 주식, 해외 주식]
+            "us_flows_m": to_rows(us_flows_m),  # ICI 월간, 같은 칸
             "us_margin": to_rows(us_margin),
         },
     }
