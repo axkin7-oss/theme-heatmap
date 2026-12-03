@@ -125,6 +125,7 @@ input[type=text], select, textarea {
 .btn.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); font-weight: 700; }
 a.btn { text-decoration: none; display: inline-flex; align-items: center; gap: 4px; }
 .mer-link { font-size: 13px; padding: 5px 11px; }
+.dash-links { display: inline-flex; flex-wrap: wrap; gap: 8px; }
 .btn.danger-armed { background: #c2333b; border-color: #c2333b; color: #fff; }
 .chips { display: flex; flex-wrap: wrap; gap: 4px; }
 .chip { display: inline-flex; align-items: center; gap: 3px; font-size: 12px; background: var(--bg); border: 1px solid var(--line); border-radius: 999px; padding: 2px 4px 2px 8px; }
@@ -152,7 +153,7 @@ textarea { width: 100%; min-height: 120px; font-family: var(--font-num); font-si
 <div class="wrap">
   <header class="top">
     <h1>나의 테마 히트맵 <small id="asof"></small></h1>
-    <a class="btn mer-link" href="https://axkin7-oss.github.io/theme-heatmap/mer/">메르 법칙 대시보드 →</a>
+    <nav class="dash-links" aria-label="다른 대시보드"><a class="btn mer-link" href="https://axkin7-oss.github.io/theme-heatmap/mer/">메르 법칙 대시보드 →</a><a class="btn mer-link" href="https://axkin7-oss.github.io/theme-heatmap/vix/">VIX·SPY 매수 타이밍 →</a></nav>
     <div class="controls">
       <div class="ctl"><span class="ctl-label">기간</span>
         <div class="seg" id="periodSeg" role="group" aria-label="누적 기간"></div>

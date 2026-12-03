@@ -42,7 +42,7 @@ body { background: var(--bg); color: var(--fg); font: 15px/1.6 var(--font-body);
 .top { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 14px; }
 h1 { font-size: 22px; margin: 0; font-weight: 700; letter-spacing: -0.01em; }
 .top small { color: var(--muted); font: 12px var(--font-num); }
-.top .links { margin-left: auto; display: flex; gap: 12px; font-size: 13px; }
+.top .links { margin-left: auto; display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 13px; }
 a { color: inherit; }
 .top a, .linkbtn { color: var(--muted); text-decoration: none; border-bottom: 1px solid var(--line); }
 .linkbtn { background: none; border: 0; border-bottom: 1px solid var(--line); font: inherit; font-size: 13px; cursor: pointer; padding: 0; }
@@ -115,7 +115,7 @@ footer p { margin: 0 0 6px; }
   <header class="top">
     <h1>메르 법칙 대시보드</h1>
     <small id="asof">불러오는 중</small>
-    <nav class="links"><a href="#us" id="usLink" hidden>미국 유동성</a><a href="../">테마 히트맵</a><button type="button" class="linkbtn" id="lockBtn" hidden>잠그기</button></nav>
+    <nav class="links"><a href="#us" id="usLink" hidden>미국 유동성</a><a href="../">테마 히트맵</a><a href="../vix/">VIX·SPY</a><button type="button" class="linkbtn" id="lockBtn" hidden>잠그기</button></nav>
   </header>
 
   <section class="card lock" id="lock">
