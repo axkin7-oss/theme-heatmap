@@ -1,0 +1,48 @@
+name: Telegram alerts
+
+# update-all.yml(아침 8시 묶음 실행)이 세 대시보드를 새로 고친 뒤 이 워크플로를 불러요.
+# Actions 탭에서 직접 실행하면서 test 를 켜면, 지금 상태 요약을 시험 메시지로 보내요.
+# 필요한 Secret: TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID, MER_PASSWORD (없으면 알림 없이 넘어가요)
+on:
+  workflow_dispatch:
+    inputs:
+      test:
+        description: "지금 상태 요약을 시험 메시지로 보내기"
+        type: boolean
+        default: true
+  workflow_call:
+
+permissions:
+  contents: write
+
+jobs:
+  notify:
+    runs-on: ubuntu-latest
+    concurrency:
+      group: alert-state
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main  # newest main, so the alerts read the data the update jobs just pushed
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install "cryptography>=42"
+      - name: Check signals and send (logs show counts and dates only)
+        run: python scripts/notify.py
+        env:
+          NOTIFY_TEST: ${{ inputs.test }}
+          MER_PASSWORD: ${{ secrets.MER_PASSWORD }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+      - name: Commit state
+        run: |
+          [ -f data/alerts-state.json ] || exit 0
+          git config user.name "alert-bot"
+          git config user.email "alert-bot@users.noreply.github.com"
+          git add data/alerts-state.json
+          git diff --cached --quiet && exit 0
+          git commit -m "Update alert state $(date -u +%F)"
+          for i in 1 2 3; do git pull --rebase origin main && git push && exit 0; sleep 5; done
+          exit 1
