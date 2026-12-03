@@ -17,6 +17,8 @@ jobs:
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: main  # newest main, not the trigger's commit: a run that waited in the queue must build on the data the previous run pushed
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
