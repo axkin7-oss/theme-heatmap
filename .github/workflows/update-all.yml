@@ -1,0 +1,21 @@
+name: Update all dashboards
+
+# 외부 알람시계(cron-job.org)가 매일 08:00 KST에 GitHub API로 이 워크플로를 실행해요.
+#   POST https://api.github.com/repos/axkin7-oss/theme-heatmap/actions/workflows/update-all.yml/dispatches
+#   본문 {"ref":"main"}, 토큰은 이 저장소의 Actions 읽기·쓰기 권한만 가진 fine-grained 토큰
+# GitHub 자체 예약(schedule)은 몇 시간씩 늦게 도는 일이 잦아서 정시 실행은 외부에 맡기고,
+# 각 워크플로에 있던 예약은 예비로 그대로 둬요. 세 작업은 동시에 돌고 서로 다른 파일만 고쳐요.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  prices:
+    uses: ./.github/workflows/update-prices.yml
+  mer:
+    uses: ./.github/workflows/update-mer.yml
+    secrets: inherit
+  vix:
+    uses: ./.github/workflows/update-vix.yml

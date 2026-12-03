@@ -10,17 +10,22 @@ on:
         description: "점검용 공개키(base64). 비워 두면 평소처럼 수집만 해요."
         required: false
         default: ""
+  workflow_call:              # update-all.yml runs this at 08:00 KST
+    inputs:
+      selftest_pubkey:
+        type: string
+        required: false
+        default: ""
 
 permissions:
   contents: write
 
-concurrency:
-  group: mer-data
-  cancel-in-progress: false
-
 jobs:
   update:
     runs-on: ubuntu-latest
+    concurrency:
+      group: mer-data
+      cancel-in-progress: false
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

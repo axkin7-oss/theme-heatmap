@@ -5,6 +5,7 @@ on:
     - cron: "40 7 * * 1-5"   # 16:40 KST, after the Korean close
     - cron: "30 21 * * 1-5"  # 06:30 KST next day, after the US close
   workflow_dispatch:
+  workflow_call:             # update-all.yml runs this at 08:00 KST
 
 permissions:
   contents: write
@@ -12,6 +13,9 @@ permissions:
 jobs:
   update:
     runs-on: ubuntu-latest
+    concurrency:
+      group: price-data
+      cancel-in-progress: false
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
