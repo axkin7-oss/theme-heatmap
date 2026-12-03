@@ -1,0 +1,625 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex,nofollow">
+<title>VIX와 SPY 매수 타이밍</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;600&family=IBM+Plex+Sans+KR:wght@400;500;700&display=swap">
+<style>
+/* Same look as the Mer dashboard next door: Plex type, grey ground, white panels.
+   The live "where is VIX now" card comes first; the 1993~ backtest follows in the original order. */
+:root {
+  --bg: #eef0f4; --panel: #ffffff; --line: #d5d9e2; --fg: #1b1f29; --muted: #5f6677;
+  --accent: #b7791f; --up: #d1343c; --down: #2f66c9; --grid: #e3e6ed;
+  --s1: #2a78d6; --s2: #eb6834; --s3: #1baf7a;
+  --font-body: "IBM Plex Sans KR", "Apple SD Gothic Neo", "Malgun Gothic", system-ui, sans-serif;
+  --font-num: "IBM Plex Mono", ui-monospace, "SFMono-Regular", Menlo, monospace;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #12151c; --panel: #1a1e27; --line: #2c3240; --fg: #e6e8ee; --muted: #9aa1b2;
+    --accent: #e0a64a; --up: #ef5b61; --down: #5b8ef0; --grid: #262b37; color-scheme: dark;
+    --s1: #3987e5; --s2: #d95926; --s3: #199e70;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #12151c; --panel: #1a1e27; --line: #2c3240; --fg: #e6e8ee; --muted: #9aa1b2;
+  --accent: #e0a64a; --up: #ef5b61; --down: #5b8ef0; --grid: #262b37; color-scheme: dark;
+  --s1: #3987e5; --s2: #d95926; --s3: #199e70;
+}
+* { box-sizing: border-box; min-width: 0; }
+html, body { margin: 0; }
+body { background: var(--bg); color: var(--fg); font: 15px/1.6 var(--font-body); overflow-x: clip;
+  padding: max(14px, env(safe-area-inset-top, 0px)) max(16px, env(safe-area-inset-right, 0px)) 40px max(16px, env(safe-area-inset-left, 0px)); }
+.wrap { max-width: 1040px; margin: 0 auto; display: grid; gap: 16px; }
+.top { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 14px; }
+h1 { font-size: 22px; margin: 0; font-weight: 700; letter-spacing: -0.01em; }
+.top small { color: var(--muted); font: 12px var(--font-num); }
+.top .links { margin-left: auto; display: flex; gap: 12px; font-size: 13px; }
+a { color: inherit; }
+.top a { color: var(--muted); text-decoration: none; border-bottom: 1px solid var(--line); }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 18px; }
+h2 { font-size: 18px; margin: 0 0 2px; text-wrap: balance; }
+h3 { font-size: 14px; margin: 0; }
+.rule { color: var(--muted); font-size: 13px; margin: 0 0 14px; line-height: 1.6; max-width: 52em; }
+.lede { font-size: 17px; line-height: 1.65; margin: 0; }
+.lede b, .rule b, .text b { font-family: var(--font-num); font-weight: 600; color: var(--fg); }
+.kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(11em, 1fr)); gap: 10px; margin-bottom: 14px; }
+.kpi { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; }
+.kpi .l { font-size: 12px; color: var(--muted); }
+.kpi .v { font: 600 24px/1.3 var(--font-num); white-space: nowrap; }
+.kpi .u { font: 500 13px var(--font-body); margin-left: 4px; color: var(--muted); }
+.kpi .n { font-size: 12px; color: var(--muted); line-height: 1.5; }
+.kpi .n b { font-family: var(--font-num); font-weight: 600; color: var(--fg); white-space: nowrap; }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 12px; color: var(--muted); margin: 0 0 8px; padding: 0; list-style: none; }
+.legend li { display: inline-flex; align-items: center; gap: 6px; }
+.sw { width: 10px; height: 10px; border-radius: 2px; display: inline-block; }
+.sw.line { width: 16px; height: 0; border-top: 2px solid; border-radius: 0; }
+.sw.dash { width: 16px; height: 0; border-top: 1.5px dashed var(--muted); border-radius: 0; }
+.fig { position: relative; }
+.fig svg { display: block; width: 100%; overflow: visible; }
+.fig text { font: 11px var(--font-num); fill: var(--muted); }
+.fig .val { fill: var(--fg); pointer-events: none; }
+.fig .ttl { font: 500 12px var(--font-body); fill: var(--fg); }
+.axis path, .axis line { stroke: var(--line); }
+.grid line { stroke: var(--grid); }
+.grid path { display: none; }
+.ref { stroke: var(--muted); stroke-dasharray: 4 3; }
+.tip { position: absolute; pointer-events: none; background: var(--panel); border: 1px solid var(--line); border-radius: 6px;
+  padding: 6px 9px; font: 12px/1.5 var(--font-num); white-space: nowrap; box-shadow: 0 4px 14px rgba(0,0,0,.12); z-index: 2; }
+.tip .h { color: var(--muted); font-family: var(--font-body); }
+.row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin: 18px 0 8px; }
+.row label { font-size: 12px; color: var(--muted); display: inline-flex; align-items: center; gap: 8px; }
+select { font: 13px var(--font-body); color: var(--fg); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px; }
+.scroll { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font-size: 13px; }
+th, td { padding: 6px 8px; border-bottom: 1px solid var(--line); text-align: right; white-space: nowrap; }
+th:first-child, td:first-child { text-align: left; }
+th { color: var(--muted); font-weight: 500; font-size: 12px; vertical-align: bottom; }
+td { font-family: var(--font-num); font-variant-numeric: tabular-nums; }
+tr.base td { color: var(--muted); }
+td.neg { color: var(--down); }
+td.live { color: var(--accent); }
+.note { font-size: 12px; color: var(--muted); margin: 8px 0 0; line-height: 1.55; }
+.notes summary { cursor: pointer; font-weight: 500; }
+.notes ul { margin: 10px 0 0; padding-left: 1.2em; display: grid; gap: 6px; font-size: 13px; color: var(--muted); line-height: 1.6; }
+.msg { margin: 0; color: var(--up); }
+footer { font-size: 12px; color: var(--muted); line-height: 1.6; }
+footer p { margin: 0 0 4px; }
+@media (max-width: 600px) { .kpi .v { font-size: 21px; } h1 { font-size: 20px; } .lede { font-size: 16px; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <h1>VIX와 SPY 매수 타이밍</h1>
+    <small id="asof">불러오는 중</small>
+    <nav class="links"><a href="../">테마 히트맵</a><a href="../mer/">메르 법칙 대시보드</a></nav>
+  </header>
+
+  <p class="card msg" id="loadMsg" hidden></p>
+
+  <main class="wrap" id="app" hidden>
+    <p class="lede card" id="lede"></p>
+
+    <section class="card" id="now">
+      <h2>지금 VIX는 어디쯤인가</h2>
+      <p class="rule" id="nowText"></p>
+      <div class="kpis" id="nowKpis"></div>
+      <h3>최근 1년 VIX 일별 종가</h3>
+      <div class="fig" id="recentChart" role="img" aria-label="최근 1년 VIX 일별 종가와 20·30·40 기준선"></div>
+      <p class="note">점선은 VIX 20·30·40이에요. 마우스를 올리거나 눌러 보면 그날 값이 나와요.</p>
+    </section>
+
+    <section class="card" id="history">
+      <h2 id="historyTitle">SPY와 VIX가 걸어온 길</h2>
+      <p class="rule">VIX가 40을 넘은 달은 대부분 SPY가 크게 떨어진 직후였지만, 2008년처럼 그 뒤로도 한참 더 떨어진 때가 있었어요.</p>
+      <ul class="legend">
+        <li><span class="sw line" style="border-color: var(--fg)"></span>SPY (배당 포함, 로그 눈금)</li>
+        <li><span class="sw" style="background: var(--s2)"></span>VIX 월중 최고 40 이상인 달</li>
+        <li><span class="sw line" style="border-color: var(--s1)"></span>VIX 월중 최고 종가</li>
+      </ul>
+      <div class="fig" id="historyChart" role="img" aria-label="1993년부터 SPY 배당 포함 가격과 VIX 월중 최고 종가"></div>
+    </section>
+
+    <section class="card" id="buckets">
+      <h2>VIX 구간별, 산 날로부터 1년 뒤 SPY 수익률 (중앙값)</h2>
+      <p class="rule" id="bucketText"></p>
+      <ul class="legend">
+        <li><span class="sw" style="background: var(--s1)"></span><span id="lgFull">전체</span></li>
+        <li><span class="sw" style="background: var(--s2)"></span><span id="lgRecent">최근 10년</span></li>
+        <li><span class="sw dash"></span>아무 날에나 산 경우 (전체 기간)</li>
+      </ul>
+      <div class="fig" id="bucketChart" role="img" aria-label="VIX 구간별로 산 날로부터 1년 뒤 SPY 수익률 중앙값, 전체 기간과 최근 10년 비교"></div>
+      <div class="row">
+        <h3>구간별 자세한 결과</h3>
+        <label for="period">기간 <select id="period"></select></label>
+      </div>
+      <div class="scroll">
+        <table id="bucketTable">
+          <thead><tr>
+            <th scope="col">VIX 종가</th><th scope="col">해당 일수</th><th scope="col">독립 구간 수</th>
+            <th scope="col">1년 뒤 중앙값</th><th scope="col">1년 뒤 플러스 비율</th><th scope="col">1년 뒤 최악</th>
+            <th scope="col">산 뒤 1년 안 추가 하락 (중앙값)</th><th scope="col">추가 하락 최악</th><th scope="col">5년 연평균 (중앙값)</th>
+          </tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+      <p class="note" id="bucketNote"></p>
+    </section>
+
+    <section class="card" id="events">
+      <h2>VIX가 오랜만에 기준을 처음 넘은 날 샀다면</h2>
+      <p class="rule">VIX가 60거래일 넘게 기준 아래에 있다가 처음 넘은 날을 하나의 사건으로 세고, 다음 날 샀다고 가정했어요. 1년 뒤 성과는 대체로 좋았지만, 산 뒤에도 바닥까지 더 떨어진 경우가 흔했어요.</p>
+      <div class="scroll">
+        <table id="summaryTable">
+          <thead><tr>
+            <th scope="col">기준 VIX</th><th scope="col">사건 수</th><th scope="col">1년 뒤 중앙값</th><th scope="col">1년 뒤 플러스 비율</th>
+            <th scope="col">1년 뒤 최악</th><th scope="col">추가 하락 (중앙값)</th><th scope="col">추가 하락 최악</th><th scope="col">5년 연평균 (중앙값)</th>
+          </tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+      <div class="row">
+        <h3>사건 하나하나</h3>
+        <label for="threshold">기준 <select id="threshold"></select></label>
+      </div>
+      <div class="scroll">
+        <table id="eventTable">
+          <thead><tr>
+            <th scope="col">처음 넘은 날</th><th scope="col">그날 VIX</th><th scope="col">이후 60일 최고 VIX</th><th scope="col">1년 뒤 수익률</th>
+            <th scope="col">1년 안 추가 하락</th><th scope="col">바닥 날짜</th><th scope="col">5년 연평균</th>
+          </tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+      <p class="note">빈칸은 아직 1년이나 5년이 지나지 않은 경우예요. <span style="color: var(--accent)">'지금까지'</span>는 1년이 안 된 사건을 오늘 종가로 잰 값이에요.</p>
+    </section>
+
+    <section class="card" id="waiting">
+      <h2>현금을 들고 VIX가 오르길 기다리면 더 나았을까</h2>
+      <p class="rule" id="waitText"></p>
+      <ul class="legend" id="waitLegend"></ul>
+      <div class="fig" id="waitChart" role="img" aria-label="VIX 기준별로 기다렸다 산 경우의 최종 금액이 매달 바로 산 경우보다 몇 퍼센트 많거나 적은지, 세 기간 비교"></div>
+      <p class="note">0이 매달 바로 산 경우예요. 막대가 아래로 내려갈수록 기다린 쪽이 손해예요.</p>
+    </section>
+
+    <details class="card notes" id="method">
+      <summary>계산 방법과 한계</summary>
+      <ul>
+        <li>데이터: Yahoo Finance 일봉 (SPY 종가와 배당금, ^VIX 종가, ^IRX 3개월 국채 금리). SPY 배당 포함 가격은 종가와 배당금으로 직접 계산했어요(야후 수정종가와 같은 공식).</li>
+        <li>매일 아침 GitHub에서 새 자료로 다시 계산해요. '최근 10년'과 20년·10년 비교 기간은 마지막 날짜를 기준으로 함께 움직여요.</li>
+        <li>신호는 그날 VIX 종가, 매수는 다음 거래일 SPY 종가. 1년은 252거래일, 3년은 756거래일, 5년은 1,260거래일이고 3·5년은 연평균으로 환산했어요.</li>
+        <li>"추가 하락"은 산 날부터 1년 안의 가장 낮은 종가가 산 가격보다 얼마나 낮았는지예요.</li>
+        <li>날짜별 결과는 기간이 겹쳐서 서로 독립적이지 않아요. 표의 날짜 수보다 독립 구간 수를 실제 표본 크기로 보는 게 맞아요.</li>
+        <li>세금, 수수료, 환율은 반영하지 않았어요. 원화로 투자하면 달러·원 환율 변동이 결과에 더해져요.</li>
+        <li>2026년 11월 17일에 만든 원래 분석(Claude 아티팩트)과 같은 계산이에요. 그날까지로 잘라 다시 계산하면 숫자 629개 중 628개가 같고, 나머지 하나는 1달러 차이예요.</li>
+        <li>과거 결과이고, 앞으로도 같다는 보장은 없어요. 투자 권유가 아니라 과거 데이터 분석이에요.</li>
+      </ul>
+    </details>
+  </main>
+
+  <footer>
+    <p>자료: Yahoo Finance (SPY, ^VIX, ^IRX). 매일 아침 GitHub Actions가 새로 받아 다시 계산해요.</p>
+    <p id="generated"></p>
+  </footer>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/d3/7.8.5/d3.min.js"></script>
+<script>
+(() => {
+  const DATA_URL = '../data/vix.json';
+  const ORDER = ['<15', '15-20', '20-25', '25-30', '30-40', '40+'];
+  const LABEL = { '<15': '15 미만', '15-20': '15~20', '20-25': '20~25', '25-30': '25~30', '30-40': '30~40', '40+': '40 이상', ALL: '모든 날' };
+  const COLORS = ['var(--s1)', 'var(--s2)', 'var(--s3)'];
+  const $ = (id) => document.getElementById(id);
+  const pct = (v, sign) => v == null || isNaN(v) ? '' : ((sign && v > 0) ? '+' : '') + Number(v).toFixed(1) + '%';
+  const num = (v) => v == null ? '' : Number(v).toLocaleString('ko-KR');
+  const kday = (iso) => { const [y, m, d] = iso.split('-').map(Number); return `${y}년 ${m}월 ${d}일`; };
+  const mday = (iso) => { const [, m, d] = iso.split('-').map(Number); return `${m}월 ${d}일`; };
+  let D = null;
+
+  // ---------- small helpers
+  function el(tag, attrs, text) {
+    const n = document.createElement(tag);
+    if (attrs) for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v);
+    if (text != null) n.textContent = text;
+    return n;
+  }
+  function sentence(target, parts) {   // parts: strings, or [text] to show bold (numbers)
+    target.replaceChildren(...parts.map((p) => Array.isArray(p) ? el('b', null, p[0]) : document.createTextNode(p)));
+  }
+  function tipFor(box) {
+    const t = el('div', { class: 'tip' }); t.hidden = true; box.appendChild(t);
+    return {
+      show(lines, px, py) {
+        t.replaceChildren(...lines.map((s, i) => el('div', i === 0 ? { class: 'h' } : null, s)));
+        t.hidden = false;
+        const w = t.offsetWidth, h = t.offsetHeight, W = box.clientWidth;
+        let x = px + 12; if (x + w > W) x = px - w - 12; if (x < 0) x = 0;
+        let y = py - h - 8; if (y < 0) y = py + 14;
+        t.style.left = x + 'px'; t.style.top = y + 'px';
+      },
+      hide() { t.hidden = true; },
+    };
+  }
+  function measure(svg, texts) {
+    const g = svg.append('g');
+    let m = 0;
+    texts.forEach((s) => { m = Math.max(m, g.append('text').text(s).node().getComputedTextLength()); });
+    g.remove();
+    return m;
+  }
+  function freshSvg(box) {
+    box.replaceChildren();
+    return d3.select(box).append('svg');
+  }
+  function bar(x, w, y0, y1, r) {           // rounded at the far end from zero
+    const up = y1 < y0, h = Math.abs(y1 - y0), rad = Math.min(r, w / 2, h);
+    if (h < 0.5) return `M${x},${y0} h${w} v${up ? -1 : 1} h${-w} Z`;
+    return up
+      ? `M${x},${y0} V${y1 + rad} Q${x},${y1} ${x + rad},${y1} H${x + w - rad} Q${x + w},${y1} ${x + w},${y1 + rad} V${y0} Z`
+      : `M${x},${y0} V${y1 - rad} Q${x},${y1} ${x + rad},${y1} H${x + w - rad} Q${x + w},${y1} ${x + w},${y1 - rad} V${y0} Z`;
+  }
+  const bucketRow = (period, b) => D.buckets.find((r) => r.key === period + '|' + b);
+  const waitRows = (start) => D.waitVsDca.filter((r) => r.start === start && r.strategy !== 'DCA');
+  const waitStarts = () => [...new Set(D.waitVsDca.map((r) => r.start))];
+  const yearsOf = () => Number(D.range.end.slice(0, 4)) - Number(D.range.start.slice(0, 4));
+
+  // ---------- words that depend on the data
+  function renderText() {
+    const end = D.range.end, n = D.now;
+    $('asof').textContent = `${end} 미국 장 마감 기준`;
+    if (D.generatedAt) {
+      const t = new Date(D.generatedAt);
+      $('generated').textContent = '계산한 때: ' + t.toLocaleString('ko-KR', { timeZone: 'Asia/Seoul', dateStyle: 'medium', timeStyle: 'short' }) + ' (한국 시간)';
+    }
+    $('historyTitle').textContent = `${yearsOf()}년 동안의 SPY와 VIX`;
+    $('lgFull').textContent = D.labels.full;
+    $('lgRecent').textContent = D.labels.recent10;
+
+    // lede
+    const r40 = bucketRow('full', '40+'), all = bucketRow('full', 'ALL');
+    const first = waitStarts()[0];
+    const losses = waitRows(first).map((r) => -r.vs_dca_pct);
+    const lo = d3.min(losses), hi = d3.max(losses);
+    const waitPart = lo >= 0
+      ? ['그래도 현금을 들고 VIX가 오르기를 기다린 경우는 매달 바로 산 경우보다 ', `${yearsOf()}년`, ' 동안 최종 금액이 ', [`${lo.toFixed(1)}~${hi.toFixed(1)}%`], ' 적었어요.']
+      : hi <= 0
+        ? ['현금을 들고 VIX가 오르기를 기다린 경우는 매달 바로 산 경우보다 최종 금액이 ', [`${(-hi).toFixed(1)}~${(-lo).toFixed(1)}%`], ' 많았어요.']
+        : ['현금을 들고 VIX가 오르기를 기다린 경우는 기준에 따라 매달 바로 산 경우보다 최종 금액이 최대 ', [`${hi.toFixed(1)}%`], ' 적거나 ', [`${(-lo).toFixed(1)}%`], ' 많았어요.'];
+    sentence($('lede'), [
+      `${D.range.start.slice(0, 4)}년 이후 VIX가 40 이상인 날 산 SPY는 1년 뒤 수익률 중앙값이 `, [pct(r40.med1, true)],
+      `로, 아무 날에나 산 경우(`, [pct(all.med1, true)], `)보다 ${r40.med1 >= all.med1 ? '높았어요' : '낮았어요'}. `,
+      ...waitPart,
+    ]);
+
+    // now
+    const nb = bucketRow('full', n.bucket), rb = bucketRow('recent10', n.bucket);
+    sentence($('nowText'), [
+      `${kday(n.date)} VIX 종가는 `, [n.vix.toFixed(2)], `로 `, [`VIX ${LABEL[n.bucket]}`], ` 구간이에요. `,
+      `${yearsOf()}년 동안 이 구간에서 산 날의 1년 뒤 수익률 중앙값은 `, [pct(nb.med1, true)], `, 1년 뒤 플러스였던 비율은 `, [pct(nb.pos1)],
+      `였어요. 최근 10년만 보면 각각 `, [pct(rb.med1, true)], `, `, [pct(rb.pos1)], `예요.`,
+    ]);
+
+    // buckets
+    const f = (b) => bucketRow('full', b).med1, r = (b) => bucketRow('recent10', b).med1;
+    const parts = [];
+    if (f('30-40') > f('ALL') && f('40+') > f('ALL')) parts.push('VIX 30 이상에서 산 날은 성과가 확실히 좋았어요. ');
+    else parts.push('VIX가 높은 날 산 경우가 항상 좋았던 것은 아니에요. ');
+    if (f('20-25') < f('ALL') && f('25-30') < f('ALL')) {
+      parts.push(`반면 20~30 구간은 ${yearsOf()}년 전체로 보면 오히려 평균보다 나빴는데, 2000~2002년과 2008년처럼 길게 이어진 하락장 한가운데가 이 구간에 많이 걸려 있어서예요. `);
+      if (r('20-25') > r('ALL') && r('25-30') > r('ALL')) parts.push('최근 10년만 보면 이 구간도 좋아 보이기 때문에, 10년치만으로 판단하면 결론이 달라질 수 있었어요.');
+    }
+    $('bucketText').textContent = parts.join('');
+    const ep = bucketRow('full', '40+').episodes;
+    $('bucketNote').textContent = `독립 구간 수는 20거래일 넘게 떨어진 날들을 따로 센 것이에요. 40 이상은 ${D.range.start.slice(0, 4)}년 이후 ${ep}번뿐이라, 표본이 작아요.`;
+
+    // waiting
+    const rows = D.waitVsDca.filter((x) => x.strategy !== 'DCA');
+    const wins = rows.filter((x) => x.vs_dca_pct > 0);
+    const wins6 = wins.filter((x) => x.deadline_6m);
+    let w = '매달 1일 100달러씩 모은다고 하고, 바로 사는 경우와 VIX가 기준을 넘을 때까지 현금(3개월 국채 금리 이자)으로 들고 있다가 한 번에 사는 경우를 비교했어요. ';
+    if (!wins.length) w += '기다리는 쪽은 모든 기간, 모든 기준에서 최종 금액이 같거나 더 적었어요. 6개월 넘게 기다린 돈은 그냥 사도록 상한을 둬도 매달 바로 산 경우를 넘지 못했어요.';
+    else w += `기다리는 쪽이 앞선 경우는 ${rows.length}가지 중 ${wins.length}가지뿐이었어요` + (wins6.length ? '.' : ', 6개월 상한을 둔 경우는 한 번도 앞서지 못했어요.');
+    $('waitText').textContent = w;
+  }
+
+  // ---------- now: KPIs and the last year of VIX
+  function renderNow() {
+    const n = D.now, box = $('nowKpis');
+    const nb = bucketRow('full', n.bucket), rb = bucketRow('recent10', n.bucket);
+    const chg = n.vix - n.vix_prev;
+    const kpi = (label, value, unit, noteParts) => {
+      const k = el('div', { class: 'kpi' });
+      const v = el('div', { class: 'v' }, value);
+      if (unit) v.append(el('span', { class: 'u' }, unit));
+      k.append(el('div', { class: 'l' }, label), v);
+      const note = el('div', { class: 'n' }); sentence(note, noteParts); k.append(note);
+      return k;
+    };
+    const stay = (x) => {
+      const days = n.below[String(x)], last = n.last_above[String(x)];
+      const note = days === 0 ? [`오늘 ${x} 이상으로 마감했어요`]
+        : last ? [`마지막으로 ${x} 넘은 날 `, [last]] : [`${D.range.start.slice(0, 4)}년 이후 넘은 적 없음`];
+      return kpi(`VIX ${x} 아래에 머문 날`, String(days), '거래일', note);
+    };
+    box.replaceChildren(
+      kpi('VIX 종가', n.vix.toFixed(2), '', [mday(n.date) + ' · 전날보다 ', [(chg > 0 ? '+' : '') + chg.toFixed(2)]]),
+      kpi('지금 구간', LABEL[n.bucket], '', [`${yearsOf()}년 1년 뒤 중앙값 `, [pct(nb.med1, true)], ' · 플러스 ', [pct(nb.pos1)]]),
+      kpi('최근 10년 같은 구간', pct(rb.med1, true), '', ['1년 뒤 중앙값 · 플러스 ', [pct(rb.pos1)]]),
+      stay(30),
+      stay(40),
+    );
+
+    const fig = $('recentChart');
+    const rows = D.recent.map(([d, v, s]) => ({ d, date: d3.utcParse('%Y-%m-%d')(d), vix: v, spy: s }));
+    const svg = freshSvg(fig);
+    const W = Math.max(280, fig.clientWidth), h = 190;
+    const vmax = d3.max(rows, (r) => r.vix), vmin = d3.min(rows, (r) => r.vix);
+    const y = d3.scaleLinear().domain([Math.min(10, Math.floor(vmin / 5) * 5), Math.max(45, Math.ceil((vmax + 3) / 5) * 5)]);
+    const yt = y.ticks(5);
+    const m = { l: Math.ceil(measure(svg, yt.map(String))) + 10, r: 34, t: 8, b: 22 };
+    const H = m.t + h + m.b;
+    svg.attr('viewBox', `0 0 ${W} ${H}`).attr('height', H);
+    y.range([m.t + h, m.t]);
+    const x = d3.scaleUtc().domain(d3.extent(rows, (r) => r.date)).range([m.l, W - m.r]);
+    svg.append('g').attr('class', 'grid').attr('transform', `translate(${m.l},0)`).call(d3.axisLeft(y).tickValues(yt).tickSize(-(W - m.l - m.r)).tickFormat(''));
+    svg.append('g').attr('class', 'axis').attr('transform', `translate(${m.l},0)`).call(d3.axisLeft(y).tickValues(yt).tickSize(0).tickPadding(6)).call((g) => g.select('.domain').remove());
+    svg.append('g').attr('class', 'axis').attr('transform', `translate(0,${m.t + h})`)
+      .call(d3.axisBottom(x).ticks(W < 520 ? 4 : 8).tickFormat(d3.utcFormat('%y.%m')).tickSizeOuter(0));
+    [20, 30, 40].forEach((v) => {
+      if (v < y.domain()[0] || v > y.domain()[1]) return;
+      svg.append('line').attr('class', 'ref').attr('x1', m.l).attr('x2', W - m.r).attr('y1', y(v)).attr('y2', y(v));
+      svg.append('text').attr('x', W - m.r + 4).attr('y', y(v)).attr('dy', '0.32em').text(v);
+    });
+    svg.append('path').datum(rows).attr('fill', 'none').style('stroke', 'var(--s1)').attr('stroke-width', 1.6).attr('stroke-linejoin', 'round')
+      .attr('d', d3.line().x((r) => x(r.date)).y((r) => y(r.vix)));
+    const last = rows[rows.length - 1];
+    svg.append('circle').attr('cx', x(last.date)).attr('cy', y(last.vix)).attr('r', 3.5).style('fill', 'var(--s1)');
+    hover(fig, svg, rows, x, m, h, (r) => [r.d, 'VIX ' + r.vix.toFixed(2), 'SPY (배당 포함) ' + r.spy.toFixed(2)]);
+  }
+
+  function hover(fig, svg, rows, x, m, h, lines) {
+    const tip = tipFor(fig);
+    const cross = svg.append('line').style('stroke', 'var(--muted)').attr('y1', m.t).attr('y2', m.t + h).attr('visibility', 'hidden');
+    const bis = d3.bisector((r) => r.date).center;
+    svg.append('rect').attr('x', m.l).attr('y', m.t).attr('width', Math.max(0, x.range()[1] - m.l)).attr('height', h).style('fill', 'transparent')
+      .on('pointermove', (ev) => {
+        const [px, py] = d3.pointer(ev, fig);
+        const r = rows[bis(rows, x.invert(d3.pointer(ev)[0]))];
+        cross.attr('x1', x(r.date)).attr('x2', x(r.date)).attr('visibility', 'visible');
+        tip.show(lines(r), px, py);
+      })
+      .on('pointerleave', () => { cross.attr('visibility', 'hidden'); tip.hide(); });
+  }
+
+  // ---------- 1993~ history: SPY (log) above, VIX monthly max below
+  function renderHistory() {
+    const fig = $('historyChart');
+    const parse = d3.utcParse('%Y-%m');
+    const rows = D.monthly.map((r) => ({ month: r.month, date: parse(r.month), spy: r.spy_tr, vix: r.vix_max, close: r.vix_close }));
+    const svg = freshSvg(fig);
+    const W = Math.max(280, fig.clientWidth);
+    const y1 = d3.scaleLog().domain(d3.extent(rows, (r) => r.spy)).nice();
+    const y1t = [25, 50, 100, 200, 400, 800, 1600].filter((v) => v >= y1.domain()[0] && v <= y1.domain()[1]);
+    const y2 = d3.scaleLinear().domain([0, Math.max(90, d3.max(rows, (r) => r.vix))]);
+    const y2t = [0, 20, 40, 60, 80];
+    const m = { l: Math.ceil(measure(svg, y1t.map(String).concat(y2t.map(String)))) + 10, r: 34, t: 10, b: 24 };
+    const h1 = 190, gap = 34, h2 = 110, H = m.t + h1 + gap + h2 + m.b;
+    svg.attr('viewBox', `0 0 ${W} ${H}`).attr('height', H);
+    const x = d3.scaleUtc().domain(d3.extent(rows, (r) => r.date)).range([m.l, W - m.r]);
+    y1.range([m.t + h1, m.t]);
+    y2.range([m.t + h1 + gap + h2, m.t + h1 + gap]);
+    const grid = (y, t) => svg.append('g').attr('class', 'grid').attr('transform', `translate(${m.l},0)`).call(d3.axisLeft(y).tickValues(t).tickSize(-(W - m.l - m.r)).tickFormat(''));
+    grid(y1, y1t); grid(y2, y2t);
+    svg.append('g').attr('class', 'axis').attr('transform', `translate(${m.l},0)`).call(d3.axisLeft(y1).tickValues(y1t).tickFormat(d3.format('d')).tickSize(0).tickPadding(6)).call((g) => g.select('.domain').remove());
+    svg.append('g').attr('class', 'axis').attr('transform', `translate(${m.l},0)`).call(d3.axisLeft(y2).tickValues(y2t).tickSize(0).tickPadding(6)).call((g) => g.select('.domain').remove());
+    svg.append('g').attr('class', 'axis').attr('transform', `translate(0,${m.t + h1 + gap + h2})`).call(d3.axisBottom(x).ticks(W < 520 ? d3.utcYear.every(8) : d3.utcYear.every(4)).tickFormat(d3.utcFormat('%Y')).tickSizeOuter(0));
+    svg.append('text').attr('class', 'ttl').attr('x', m.l).attr('y', m.t + h1 + gap - 9).text('VIX 월중 최고 종가');
+    [30, 40].forEach((v) => {
+      svg.append('line').attr('class', 'ref').attr('x1', m.l).attr('x2', W - m.r).attr('y1', y2(v)).attr('y2', y2(v));
+      svg.append('text').attr('x', W - m.r + 4).attr('y', y2(v)).attr('dy', '0.32em').text(v);
+    });
+    svg.append('path').datum(rows).attr('fill', 'none').style('stroke', 'var(--s1)').attr('stroke-width', 1.5).attr('stroke-linejoin', 'round')
+      .attr('d', d3.line().x((r) => x(r.date)).y((r) => y2(r.vix)));
+    svg.append('path').datum(rows).attr('fill', 'none').style('stroke', 'var(--fg)').attr('stroke-width', 1.75).attr('stroke-linejoin', 'round')
+      .attr('d', d3.line().x((r) => x(r.date)).y((r) => y1(r.spy)));
+    svg.append('g').selectAll('circle').data(rows.filter((r) => r.vix >= 40)).join('circle')
+      .attr('cx', (r) => x(r.date)).attr('cy', (r) => y1(r.spy)).attr('r', 4)
+      .style('fill', 'var(--s2)').style('stroke', 'var(--panel)').attr('stroke-width', 1.5);
+    const last = rows[rows.length - 1];
+    svg.append('text').attr('class', 'val').attr('x', x(last.date) + 4).attr('y', y1(last.spy)).attr('dy', '0.32em').text(Math.round(last.spy));
+    hover(fig, svg, rows, x, m, h1 + gap + h2, (r) => [r.month, 'SPY (배당 포함) ' + r.spy.toFixed(2), 'VIX 월중 최고 ' + r.vix.toFixed(1), 'VIX 월말 ' + r.close.toFixed(1)]);
+  }
+
+  // ---------- buckets
+  function renderBucketChart() {
+    const fig = $('bucketChart');
+    const periods = [{ id: 'full', label: D.labels.full, color: COLORS[0] }, { id: 'recent10', label: D.labels.recent10, color: COLORS[1] }];
+    const svg = freshSvg(fig);
+    const W = Math.max(280, fig.clientWidth);
+    const vals = [];
+    ORDER.forEach((b) => periods.forEach((p) => { const r = bucketRow(p.id, b); if (r && r.med1 != null) vals.push(r.med1); }));
+    const y = d3.scaleLinear().domain([Math.min(0, d3.min(vals)), Math.max(10, d3.max(vals))]).nice();
+    const yt = y.ticks(5);
+    const m = { l: Math.ceil(measure(svg, yt.map((v) => v + '%'))) + 10, r: 8, t: 22, b: 40 }, h = 210, H = m.t + h + m.b;
+    svg.attr('viewBox', `0 0 ${W} ${H}`).attr('height', H);
+    y.range([m.t + h, m.t]);
+    const x0 = d3.scaleBand().domain(ORDER).range([m.l, W - m.r]).paddingInner(0.28).paddingOuter(0.1);
+    const x1 = d3.scaleBand().domain(periods.map((p) => p.id)).range([0, x0.bandwidth()]).padding(0.08);
+    svg.append('g').attr('class', 'grid').attr('transform', `translate(${m.l},0)`).call(d3.axisLeft(y).tickValues(yt).tickSize(-(W - m.l - m.r)).tickFormat(''));
+    svg.append('g').attr('class', 'axis').attr('transform', `translate(${m.l},0)`).call(d3.axisLeft(y).tickValues(yt).tickFormat((v) => v + '%').tickSize(0).tickPadding(6)).call((g) => g.select('.domain').remove());
+    svg.append('g').attr('class', 'axis').attr('transform', `translate(0,${y(0)})`).call(d3.axisBottom(x0).tickFormat((b) => LABEL[b]).tickSize(0).tickPadding(8))
+      .call((g) => g.selectAll('text').attr('transform', `translate(0,${m.t + h - y(0)})`));
+    svg.append('text').attr('x', (m.l + W - m.r) / 2).attr('y', H - 4).attr('text-anchor', 'middle').text('그날 VIX 종가');
+    const base = bucketRow('full', 'ALL');
+    if (base) {
+      svg.append('line').attr('class', 'ref').attr('x1', m.l).attr('x2', W - m.r).attr('y1', y(base.med1)).attr('y2', y(base.med1));
+    }
+    const tip = tipFor(fig);
+    const bw = x1.bandwidth();
+    const labels = [];
+    ORDER.forEach((b) => periods.forEach((p) => {
+      const r = bucketRow(p.id, b); if (!r || r.med1 == null) return;
+      const bx = x0(b) + x1(p.id);
+      svg.append('path').style('fill', p.color).attr('d', bar(bx, bw, y(0), y(r.med1), 4));
+      labels.push([bx + bw / 2, r.med1]);
+      svg.append('rect').attr('x', bx - 2).attr('y', m.t).attr('width', bw + 4).attr('height', h).style('fill', 'transparent')
+        .on('pointermove', (ev) => { const [px, py] = d3.pointer(ev, fig);
+          tip.show([p.label + ' · VIX ' + LABEL[b], '1년 뒤 중앙값 ' + pct(r.med1, true), '1년 뒤 플러스 비율 ' + pct(r.pos1), '산 뒤 추가 하락 중앙값 ' + pct(r.medDD), '해당 ' + num(r.days) + '일 · 독립 구간 ' + r.episodes + '개'], px, py); })
+        .on('pointerleave', () => tip.hide());
+    }));
+    // 숫자가 막대 폭보다 넓으면(좁은 화면) 생략: 바로 아래 표와 툴팁에 같은 값이 있어요.
+    if (measure(svg, labels.map(([, v]) => v.toFixed(1))) <= bw + 2) {
+      labels.forEach(([cx, v]) => svg.append('text').attr('class', 'val').attr('x', cx).attr('y', v >= 0 ? y(v) - 4 : y(v) + 12).attr('text-anchor', 'middle').text(v.toFixed(1)));
+    }
+  }
+
+  function cells(tr, values, negIdx, liveIdx) {
+    values.forEach((c, i) => {
+      const td = el('td', null, c);
+      if (negIdx && negIdx.includes(i) && /^-\d/.test(c)) td.className = 'neg';
+      if (liveIdx && liveIdx.includes(i) && c.startsWith('지금까지')) td.className = 'live';
+      tr.appendChild(td);
+    });
+  }
+
+  function renderBucketTable() {
+    const period = $('period').value || 'full';
+    const tb = $('bucketTable').querySelector('tbody');
+    tb.replaceChildren();
+    ORDER.concat('ALL').forEach((b) => {
+      const r = bucketRow(period, b); if (!r) return;
+      const tr = el('tr', b === 'ALL' ? { class: 'base' } : null);
+      cells(tr, [LABEL[b], num(r.days), r.episodes == null ? '' : String(r.episodes), pct(r.med1, true), pct(r.pos1), pct(r.worst1, true), pct(r.medDD), pct(r.worstDD), pct(r.med5ann, true)], [3, 5, 8]);
+      tb.appendChild(tr);
+    });
+  }
+
+  // ---------- spike events
+  function renderSummary() {
+    const tb = $('summaryTable').querySelector('tbody');
+    tb.replaceChildren();
+    D.eventSummary.forEach((r) => {
+      const tr = el('tr');
+      cells(tr, [String(r.threshold), String(r.events), pct(r.med1, true), pct(r.pos1), pct(r.worst1, true), pct(r.medDD), pct(r.worstDD), pct(r.med5ann, true)], [2, 4, 7]);
+      tb.appendChild(tr);
+    });
+  }
+
+  function renderEvents() {
+    const th = Number($('threshold').value || 40);
+    const tb = $('eventTable').querySelector('tbody');
+    tb.replaceChildren();
+    D.events.filter((r) => r.threshold === th).slice().reverse().forEach((r) => {
+      const tr = el('tr');
+      const r1 = r.r1 != null ? pct(r.r1, true) : r.to_date != null ? '지금까지 ' + pct(r.to_date, true) : '';
+      const dd = r.dd != null ? pct(r.dd) : r.dd_so_far != null ? '지금까지 ' + pct(r.dd_so_far) : '';
+      cells(tr, [r.date, Number(r.vix).toFixed(1), Number(r.peak_vix).toFixed(1), r1, dd, r.bottom || '', pct(r.r5ann, true)], [3, 6], [3, 4]);
+      tb.appendChild(tr);
+    });
+  }
+
+  // ---------- wait vs. buy every month
+  function renderWait() {
+    const fig = $('waitChart');
+    const starts = waitStarts();
+    const periods = starts.map((s, i) => ({ id: s, label: D.waitVsDca.find((r) => r.start === s).period_label, color: COLORS[i % 3] }));
+    const lg = $('waitLegend');
+    lg.replaceChildren(...periods.map((p) => { const li = el('li'); const sw = el('span', { class: 'sw' }); sw.style.background = p.color; li.append(sw, p.label); return li; }));
+    const ths = [...new Set(D.waitVsDca.filter((r) => r.threshold != null).map((r) => r.threshold))];
+    const panels = [{ six: false, title: '기준을 넘을 때까지 끝까지 대기' }, { six: true, title: '기다리되 6개월이 지나면 그냥 매수' }];
+    const svg = freshSvg(fig);
+    const W = Math.max(280, fig.clientWidth);
+    const vals = D.waitVsDca.filter((r) => r.strategy !== 'DCA').map((r) => r.vs_dca_pct);
+    const y = d3.scaleLinear().domain([Math.min(-5, d3.min(vals)), Math.max(0, d3.max(vals))]).nice();
+    const yt = y.ticks(4);
+    const m = { l: Math.ceil(measure(svg, yt.map((v) => v + '%'))) + 10, r: 8, t: 26 }, ph = 150, pgap = 58, H = m.t + (ph + pgap) * 2 - 20;
+    svg.attr('viewBox', `0 0 ${W} ${H}`).attr('height', H);
+    const tip = tipFor(fig);
+    const x0 = d3.scaleBand().domain(ths).range([m.l, W - m.r]).paddingInner(0.3).paddingOuter(0.1);
+    const x1 = d3.scaleBand().domain(periods.map((p) => p.id)).range([0, x0.bandwidth()]).padding(0.1);
+    const bw = x1.bandwidth();
+    // 좁은 화면에서는 아래 눈금 글자가 서로 겹치지 않게 'VIX'를 뺀 짧은 이름을 써요.
+    const longTick = (t) => 'VIX ' + t + ' 이상', shortTick = (t) => t + ' 이상';
+    const tick = measure(svg, ths.map(longTick)) <= x0.step() - 8 ? longTick : shortTick;
+    panels.forEach((pn, i) => {
+      const top = m.t + i * (ph + pgap);
+      const yy = y.copy().range([top + ph, top]);
+      const g = svg.append('g');
+      g.append('text').attr('class', 'ttl').attr('x', m.l).attr('y', top - 12).text(pn.title);
+      g.append('g').attr('class', 'grid').attr('transform', `translate(${m.l},0)`).call(d3.axisLeft(yy).tickValues(yt).tickSize(-(W - m.l - m.r)).tickFormat(''));
+      g.append('g').attr('class', 'axis').attr('transform', `translate(${m.l},0)`).call(d3.axisLeft(yy).tickValues(yt).tickFormat((v) => v + '%').tickSize(0).tickPadding(6)).call((gg) => gg.select('.domain').remove());
+      g.append('line').attr('x1', m.l).attr('x2', W - m.r).attr('y1', yy(0)).attr('y2', yy(0)).style('stroke', 'var(--muted)');
+      g.append('g').attr('class', 'axis').attr('transform', `translate(0,${top + ph})`).call(d3.axisBottom(x0).tickFormat(tick).tickSize(0).tickPadding(6)).call((gg) => gg.select('.domain').remove());
+      const labels = [];
+      ths.forEach((t) => periods.forEach((p) => {
+        const r = D.waitVsDca.find((z) => z.key === p.id + '|wait' + t + (pn.six ? '_max6m' : '')); if (!r) return;
+        const dca = D.waitVsDca.find((z) => z.key === p.id + '|DCA');
+        const bx = x0(t) + x1(p.id), v = r.vs_dca_pct;
+        g.append('path').style('fill', p.color).attr('d', bar(bx, bw, yy(0), yy(v), 3));
+        labels.push([bx + bw / 2, v]);
+        g.append('rect').attr('x', bx - 1).attr('y', top).attr('width', bw + 2).attr('height', ph).style('fill', 'transparent')
+          .on('pointermove', (ev) => { const [px, py] = d3.pointer(ev, fig);
+            const lines = [p.label + ' · ' + r.rule, '기다린 경우 ' + num(r.value) + '달러', '매달 바로 산 경우 ' + (dca ? num(dca.value) : '') + '달러', '차이 ' + pct(v, true)];
+            if (r.max_wait_months != null) lines.push('가장 오래 기다린 기간 ' + r.max_wait_months + '개월');
+            if (r.cash_left) lines.push('아직 사지 못한 현금 ' + num(r.cash_left) + '달러');
+            tip.show(lines, px, py); })
+          .on('pointerleave', () => tip.hide());
+      }));
+      if (measure(svg, labels.map(([, v]) => v.toFixed(1))) <= bw + 2) {
+        labels.forEach(([cx, v]) => g.append('text').attr('class', 'val').attr('x', cx).attr('y', v <= 0 ? yy(v) + 12 : yy(v) - 4).attr('text-anchor', 'middle').text(v.toFixed(1)));
+      }
+    });
+  }
+
+  function renderCharts() { renderNow(); renderHistory(); renderBucketChart(); renderWait(); }
+
+  function setupControls() {
+    const per = $('period');
+    per.replaceChildren(el('option', { value: 'full' }, D.labels.full), el('option', { value: 'recent10' }, D.labels.recent10));
+    per.addEventListener('change', renderBucketTable);
+    const th = $('threshold');
+    const list = D.eventSummary.map((r) => r.threshold).slice().reverse();
+    th.replaceChildren(...list.map((t) => el('option', { value: String(t) }, 'VIX ' + t)));
+    th.value = list.includes(40) ? '40' : String(list[0]);
+    th.addEventListener('change', renderEvents);
+  }
+
+  async function load() {
+    try {
+      const r = await fetch(DATA_URL, { cache: 'no-cache' });
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      D = await r.json();
+    } catch (e) {
+      $('asof').textContent = '';
+      $('loadMsg').textContent = '데이터를 불러오지 못했어요. 잠시 뒤 새로고침해 주세요. (' + e.message + ')';
+      $('loadMsg').hidden = false;
+      return;
+    }
+    $('app').hidden = false;
+    setupControls();
+    renderText();
+    renderBucketTable();
+    renderSummary();
+    renderEvents();
+    renderCharts();
+    let lastW = $('app').clientWidth, raf = 0;
+    new ResizeObserver(() => {
+      const w = $('app').clientWidth;
+      if (w === lastW) return;
+      lastW = w;
+      cancelAnimationFrame(raf);
+      raf = requestAnimationFrame(renderCharts);
+    }).observe($('app'));
+  }
+  load();
+})();
+</script>
+</body>
+</html>
