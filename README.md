@@ -20,9 +20,10 @@
   - VIX 종가 30 이상·40 이상 → '여윳돈 추가 매수 구간' (VIX·SPY 페이지의 과거 통계를 함께 보냄)
   - VKOSPI 50 이상 → '금융위기급 변동성', VKOSPI 40 아래(30대) → '외국인 한도 열림 신호' (메르 대시보드와 같은 기준)
   - 고객예탁금·신용잔고·주식형펀드가 1개월 전보다 10% 이상 감소 → '악재에 민감한 장' 주의. 2018~2026년 자료로 보면 세 지표 합쳐 1년에 5번 정도.
+- 신호가 없는 날에도 매일 아침 '새 신호 없음'과 지금 상태(VIX, VKOSPI, 개인자금 1개월 변화)를 무음(소리·진동 없음)으로 보낸다. 잘 돌고 있다는 표시라서, 아침에 아무 메시지도 없으면 어딘가 고장 난 것이다. 신호가 있는 날은 신호와 지금 상태를 소리 나게 보낸다.
 - 장이 끝나 확정된 날까지만 보고, 지표마다 어디까지 확인했는지 날짜만 `data/alerts-state.json`에 적어 같은 날을 두 번 알리지 않는다. 숫자와 신호 이름은 텔레그램에만 보내고 로그에는 건수와 날짜만 남긴다.
 - 저장소 Secret: `TELEGRAM_BOT_TOKEN`(BotFather가 준 봇 토큰), `TELEGRAM_CHAT_ID`(내 채팅 번호), `MER_PASSWORD`(VKOSPI·개인자금을 읽는 데 씀). 텔레그램 Secret이 없으면 알림 없이 넘어간다.
-- 시험: Actions 탭 → Telegram alerts → Run workflow(test 켜짐)로 지금 상태 요약을 받아 본다. 로컬에서는 `python scripts/notify.py --dry-run`(보내지 않고 화면에만 출력).
+- 시험: Actions 탭 → Telegram alerts → Run workflow. test를 켜면 알림 규칙과 지금 상태를 보내고, 끄면 아침 점검과 똑같이 돈다(신호가 없으면 무음 요약). 로컬에서는 `python scripts/notify.py --dry-run`(보내지 않고 화면에만 출력).
 
 `data/prices.json`이 페이지 옆에 있으면 실제 시세, 없으면 데모용 가상 시세로 동작한다.
 테마는 브라우저 localStorage에 저장된다 (백업·복원 탭으로 옮길 수 있음).

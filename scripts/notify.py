@@ -1,5 +1,8 @@
 """텔레그램 신호 알림. 아침 묶음 실행(update-all.yml)이 세 대시보드를 새로 고친 뒤 돈다.
 
+신호가 없는 날에도 '새 신호 없음 + 지금 상태'를 무음(소리·진동 없음)으로 보낸다. 잘 돌고 있다는 표시라서
+아침에 아무 메시지도 없으면 어딘가 고장 난 것이다. 신호가 있는 날은 신호와 지금 상태를 소리 나게 보낸다.
+
 신호는 조건을 처음 만족한 날 한 번 보내고, 같은 신호는 그 뒤 20거래일 안에는 다시 보내지 않는다.
 - VIX 종가 30 이상, 40 이상이 된 날 → '여윳돈 추가 매수 구간' (data/vix.json)
 - VKOSPI 50 이상이 된 날 → '금융위기급 변동성' 경고 (data/mer.enc.json)
@@ -180,17 +183,10 @@ def retail_signals(retail):
     return out
 
 
-# ------------------------------------------------------------------ 상태 요약(연결 확인·시험용)
+# ------------------------------------------------------------------ 지금 상태(매일 요약·연결 확인·시험용)
 
-def status_text(title, vix, vix_now, vk, retail):
-    lines = [title,
-             "매일 아침 8시 대시보드를 새로 고친 뒤, 아래 신호가 새로 생기면 알려 드려요.",
-             f"· VIX {VIX_LEVELS[0]}·{VIX_LEVELS[1]} 돌파 → 여윳돈 추가 매수 구간",
-             f"· VKOSPI {VK_HIGH} 돌파 → 금융위기급 변동성",
-             "· VKOSPI 30대로 하락 → 외국인 한도 열림 신호",
-             "· 개인자금 3대 지표가 1개월 전보다 10% 넘게 감소 → 악재에 민감한 장",
-             "",
-             "지금 상태"]
+def state_lines(vix, vix_now, vk, retail):
+    lines = []
     if vix:
         d, x = vix[-1]
         below = (vix_now.get("below") or {}).get("30") if vix_now.get("date") == d else None
@@ -208,13 +204,35 @@ def status_text(title, vix, vix_now, vk, retail):
             lines.append(f"· 1개월 변화 ({kday(retail[-1][0])}): " + ", ".join(parts))
     if not (vk or retail):
         lines.append("· VKOSPI·개인자금: 메르 자료를 읽지 못했어요(MER_PASSWORD 확인)")
-    return "\n".join(lines)
+    return lines
+
+
+def status_text(title, vix, vix_now, vk, retail):
+    return "\n".join([
+        title,
+        "매일 아침 8시 대시보드를 새로 고친 뒤 지금 상태를 무음으로 보내고, 아래 신호가 새로 생기면 소리 나게 알려 드려요.",
+        f"· VIX {VIX_LEVELS[0]}·{VIX_LEVELS[1]} 돌파 → 여윳돈 추가 매수 구간",
+        f"· VKOSPI {VK_HIGH} 돌파 → 금융위기급 변동성",
+        "· VKOSPI 30대로 하락 → 외국인 한도 열림 신호",
+        "· 개인자금 3대 지표가 1개월 전보다 10% 넘게 감소 → 악재에 민감한 장",
+        "",
+        "지금 상태",
+        *state_lines(vix, vix_now, vk, retail)])
+
+
+def daily_text(now, vix, vix_now, vk, retail):
+    """신호가 없는 날의 짧은 요약(무음으로 보낸다)."""
+    k = now.astimezone(KST)
+    return "\n".join([f"📋 {k.month}월 {k.day}일 점검 · 새 신호 없음", *state_lines(vix, vix_now, vk, retail)])
 
 
 # ------------------------------------------------------------------ 보내기
 
-def send(token, chat_id, text):
-    body = json.dumps({"chat_id": chat_id, "text": text, "link_preview_options": {"is_disabled": True}}).encode()
+def send(token, chat_id, text, silent=False):
+    msg = {"chat_id": chat_id, "text": text, "link_preview_options": {"is_disabled": True}}
+    if silent:
+        msg["disable_notification"] = True   # 소리·진동 없이 도착한다
+    body = json.dumps(msg).encode()
     req = urllib.request.Request(f"https://api.telegram.org/bot{token}/sendMessage", data=body,
                                  headers={"Content-Type": "application/json"})
     last = None
@@ -307,20 +325,24 @@ def main():
         log(f"{name}: checked through {state[name]}")
     blocks.sort(key=lambda b: b[0])
 
-    messages = []
+    messages = []   # (글, 무음 여부)
     if first_run or args.test:
         title = "✅ 텔레그램 알림이 연결됐어요" if first_run and not args.test else "✅ 텔레그램 알림 시험 메시지"
-        messages.append(status_text(title, vix, vix_now, vk, retail))
+        messages.append((status_text(title, vix, vix_now, vk, retail), False))
     if blocks:
         head = f"📬 투자 대시보드 신호 ({now.astimezone(KST).month}월 {now.astimezone(KST).day}일 확인)"
-        messages += chunks([head] + [text for _, text in blocks])
+        tail = [] if messages else ["\n".join(["지금 상태", *state_lines(vix, vix_now, vk, retail)])]
+        messages += [(m, False) for m in chunks([head] + [text for _, text in blocks] + tail)]
+    elif not messages:   # 신호가 없는 날에도 잘 돌고 있다는 표시로 지금 상태를 조용히 보낸다
+        messages.append((daily_text(now, vix, vix_now, vk, retail), True))
 
-    for m in messages:
+    for m, silent in messages:
         if args.dry_run:
-            print(m, end="\n\n" + "-" * 40 + "\n", flush=True)
+            print(("[무음] " if silent else "") + m, end="\n\n" + "-" * 40 + "\n", flush=True)
         else:
-            send(token, chat_id, m)
-    log(f"alerts: {len(blocks)}, messages sent: {0 if args.dry_run else len(messages)}")
+            send(token, chat_id, m, silent)
+    sent = 0 if args.dry_run else len(messages)
+    log(f"alerts: {len(blocks)}, messages sent: {sent} (silent {sum(s for _, s in messages) if sent else 0})")
 
     # 보낸 뒤에만 기록한다. 보내다 실패하면 다음 실행 때 다시 시도한다.
     if args.dry_run and not args.state:
